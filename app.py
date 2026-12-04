@@ -405,7 +405,7 @@ def chuan_hoa_kieu_du_lieu(df_input):
             if col == 'Số lệnh sửa chữa':
                 df_out[col] = df_out[col].fillna('').astype(str).apply(clean_lsc_giu_gach)
             else:
-                df_out[col] = df_out[col].fillna('').astype(str).replace('nan', '')
+                df_out[col] = df_out[col].fillna('').astype(str).replace(['nan', 'None', 'NaN'], '')
     
     if 'Thời gian đóng LSC' in df_out.columns:
         df_out['Thời gian đóng LSC'] = df_out['Thời gian đóng LSC'].apply(chuyen_ngay_gio_sortable)
@@ -460,7 +460,7 @@ def load_data_from_gsheets():
 
     for c in TEXT_COLUMNS:
         if c in df_m.columns:
-            df_m[c] = df_m[c].fillna('').astype(str)
+            df_m[c] = df_m[c].fillna('').astype(str).replace(['nan', 'None', 'NaN'], '')
 
     for c in COT_TIEN + ['Giá trị xuất hóa đơn']:
         if c in df_m.columns:
@@ -475,7 +475,6 @@ def load_data_from_gsheets():
         if is_gsm_match:
             df_m.at[idx, 'Phân loại KH'] = "GSM Công nợ"
         else:
-            # Nếu đã xóa khỏi GSM_List thì tự động gỡ nhãn GSM Công nợ để trả về đúng nhóm
             if cur_pl == "GSM Công nợ":
                 if float(row.get('BH hãng thanh toán', 0) or 0) > 0:
                     df_m.at[idx, 'Phân loại KH'] = "Bảo Hành Hãng"
@@ -490,11 +489,15 @@ def load_data_from_gsheets():
             elif not cur_pl or cur_pl in ['nan', 'None']:
                 df_m.at[idx, 'Phân loại KH'] = "KH Thông Thường"
 
-        # Nếu đã có mã Bảng kê (WCS) nhưng trạng thái Phê duyệt bảo hành vẫn trống hoặc Chờ duyệt -> tự động nhận diện Đã duyệt
+        # Tự động chuẩn hóa trạng thái Phê duyệt bảo hành cho mọi lệnh thuộc luồng Bảo Hành Hãng
         wcs_val = str(row.get('Bảng kê (WCS)', '')).strip()
         pdbh_val = str(row.get('Phê duyệt bảo hành', '')).strip()
-        if wcs_val and wcs_val not in ['nan', 'None', ''] and pdbh_val in ['', 'Chờ duyệt', 'nan', 'None']:
+        is_bh_hang = (float(row.get('BH hãng thanh toán', 0) or 0) > 0) or (str(df_m.at[idx, 'Phân loại KH']).strip() == "Bảo Hành Hãng")
+
+        if wcs_val and wcs_val not in ['nan', 'None', ''] and pdbh_val in ['', 'Chờ duyệt', 'nan', 'None', 'NaN']:
             df_m.at[idx, 'Phê duyệt bảo hành'] = "Đã duyệt"
+        elif is_bh_hang and pdbh_val in ['', 'nan', 'None', 'NaN']:
+            df_m.at[idx, 'Phê duyệt bảo hành'] = "Chờ duyệt"
 
     df_m = dong_bo_hoa_don(df_m)
     df_m = chuan_hoa_kieu_du_lieu(df_m)
@@ -641,7 +644,6 @@ def xuat_excel_da_sheet_with_progress(df_full, p_bar=None, status_txt=None):
     if status_txt: status_txt.write("⏳ Đang phân tích và tách các nguồn dữ liệu... (20%)")
     if p_bar: p_bar.progress(20)
 
-    # Lệnh chưa xuất HĐ: bao gồm tất cả lệnh có KH thanh toán > 0 (trừ GSM) hoặc có Bảo hiểm
     mask_chua_hd = (df_clean['Trạng thái'].isin(TRANG_THAI_HOAN_THANH)) & (
         df_clean['Số hóa đơn'].isna() | df_clean['Số hóa đơn'].astype(str).str.strip().isin(['', 'nan', 'None', '0'])
     ) & (
@@ -650,7 +652,6 @@ def xuat_excel_da_sheet_with_progress(df_full, p_bar=None, status_txt=None):
     )
     df_canh_bao = df_clean[mask_chua_hd].copy()
 
-    # Sheet 1. KH Thanh Toán: lấy toàn bộ lệnh có KH thanh toán > 0 (trừ GSM Công nợ), kể cả lệnh gộp vừa có BH hãng vừa có KH trả
     df_kh_all = df_clean[
         (df_clean['Trạng thái'].isin(TRANG_THAI_HOAN_THANH)) & 
         (df_clean['KH thanh toán'] > 0) & 
@@ -877,7 +878,8 @@ with tab_work:
 
     mask_bh_hang = (df_hoanthanh['BH hãng thanh toán'] > 0) | (df_hoanthanh['Phân loại KH'] == 'Bảo Hành Hãng')
     df_bh_hang = loc_chuan_tu_29_thang_8(df_hoanthanh[mask_bh_hang], ap_dung_loc_ngay=False)
-    df_bh_chua_duyet = df_bh_hang[df_bh_hang['Phê duyệt bảo hành'].isin(['Chờ duyệt', None, 'nan', ''])]
+    tt_bh_kpi = df_bh_hang['Phê duyệt bảo hành'].fillna('').astype(str).str.strip()
+    df_bh_chua_duyet = df_bh_hang[tt_bh_kpi.isin(['Chờ duyệt', '', 'nan', 'None', 'NaN'])]
     bh_chua_duyet_cnt = len(df_bh_chua_duyet)
     bh_chua_duyet_amt = df_bh_chua_duyet.apply(lambda r: r['BH hãng thanh toán'] if r['BH hãng thanh toán'] > 0 else r['Số tiền thanh toán cuối'], axis=1).sum() if len(df_bh_chua_duyet) > 0 else 0
     bh_total_cnt = len(df_bh_hang)
@@ -989,7 +991,11 @@ with tab_work:
             sel_ky_bh = st.multiselect("🗓️ Lọc Kỳ phê duyệt:", options=list_ky_bh, default=[], placeholder="VD: Tháng 10/26...")
 
         if sel_tt_bh:
-            df_show = df_show[df_show['Phê duyệt bảo hành'].isin(sel_tt_bh)]
+            tt_clean = df_show['Phê duyệt bảo hành'].fillna('').astype(str).str.strip()
+            if "Chờ duyệt" in sel_tt_bh:
+                df_show = df_show[tt_clean.isin(sel_tt_bh + ['', 'nan', 'None', 'NaN'])]
+            else:
+                df_show = df_show[tt_clean.isin(sel_tt_bh)]
         if sel_muc_do_bh:
             df_show = df_show[df_show['Mức độ phê duyệt'].isin(sel_muc_do_bh)]
         if sel_ky_bh:
@@ -1090,9 +1096,6 @@ with tab_work:
         df_styled = df_render
 
     is_admin = st.session_state.logged_in
-
-    if is_admin:
-        st.caption("💡 **Mẹo:** Bạn có thể kéo xuống cuối bảng bấm dấu **`+`** (hoặc dán thẳng dòng mới) để thêm lệnh mới, sau đó bấm **`☁️ Lưu Trực Tiếp Lên Google Sheets`**.")
 
     col_cfg = {
         "STT": st.column_config.NumberColumn("STT", disabled=True, width="small"),
