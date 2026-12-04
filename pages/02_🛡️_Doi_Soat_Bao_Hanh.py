@@ -31,11 +31,9 @@ def doc_file_linh_hoat(file_obj):
         except Exception:
             pass
 
-    # Thử đọc lần lượt các bảng mã CSV phổ biến xuất ra từ cổng VinFast / Excel
     encodings = ['utf-8-sig', 'utf-8', 'utf-16', 'utf-16le', 'utf-16be', 'cp1252', 'latin1']
     for enc in encodings:
         try:
-            # Thử tự động nhận diện dấu phân cách (, hoặc ; hoặc tab)
             df = pd.read_csv(io.BytesIO(raw_bytes), encoding=enc, sep=None, engine='python')
             if df is not None and not df.empty:
                 return df
@@ -47,7 +45,6 @@ def doc_file_linh_hoat(file_obj):
             except Exception:
                 continue
 
-    # Trường hợp file thực chất là .xlsx nhưng bị lưu dưới đuôi .csv
     try:
         return pd.read_excel(io.BytesIO(raw_bytes))
     except Exception as e:
@@ -81,14 +78,23 @@ def kiem_tra_sau_29082026_bh(lsc_str, ngay_str=""):
             return dt >= pd.Timestamp("2026-08-29")
     return True
 
+def parse_ngay_linh_hoat(val):
+    if pd.isna(val) or not str(val).strip() or str(val).strip().lower() in ['nan', 'none', 'nat', 'chưa duyệt']:
+        return pd.NaT
+    s = str(val).strip()
+    # Ưu tiên dạng YYYY-MM-DD hoặc YYYY/MM/DD
+    if re.match(r'^\d{4}[/-]\d{1,2}[/-]\d{1,2}', s):
+        return pd.to_datetime(s, errors='coerce')
+    # Cổng ĐXBH VinFast thường xuất MM/DD/YYYY (VD: 10/07/2026 cho tháng 10) hoặc DD/MM/YYYY
+    dt = pd.to_datetime(s, errors='coerce', dayfirst=False)
+    if pd.isna(dt):
+        dt = pd.to_datetime(s, errors='coerce', dayfirst=True)
+    return dt
+
 def tinh_ky_quyet_toan_bh(ngay_val):
     """Tính chu kỳ 23-22: Từ 29/08/2026 trở đi tối thiểu là Kỳ Tháng 09/2026"""
-    if pd.isna(ngay_val) or not str(ngay_val).strip():
-        return "Chưa duyệt"
-    dt = pd.to_datetime(ngay_val, errors='coerce')
-    if pd.isna(dt):
-        return "Chưa duyệt"
-    if dt < pd.Timestamp("2026-08-29"):
+    dt = parse_ngay_linh_hoat(ngay_val)
+    if pd.isna(dt) or dt < pd.Timestamp("2026-08-29"):
         return "Chưa duyệt"
     
     if dt.day <= 22:
@@ -108,11 +114,19 @@ def tinh_ky_quyet_toan_bh(ngay_val):
         
     return f"Kỳ Tháng {thang:02d}/{nam}"
 
+def format_ngay_duyet_an_toan(ngay_val):
+    dt = parse_ngay_linh_hoat(ngay_val)
+    if pd.isna(dt):
+        return "Chưa duyệt"
+    return dt.strftime('%d/%m/%Y %H:%M')
+
 def xoa_sach_emoji(val):
     """Làm sạch emoji khi đẩy dữ liệu lên Google Sheets"""
     if pd.isna(val) or val is None:
         return ""
     s = str(val)
+    if s.strip().lower() in ['nan', 'none', 'nat']:
+        return ""
     return re.sub(r'[🔴🔵🟢⚪⏳⌛🚨💡🛠️🧾📋🔄🔎📌🚗🚕❌⚠️✅🔻]', '', s).strip()
 
 def luu_gsheet_bao_hanh_an_toan(df_target):
@@ -146,11 +160,11 @@ def style_bac_thang(row):
 if "ds_bo_qua" not in st.session_state:
     st.session_state.ds_bo_qua = set()
 
-# ĐỌC MASTERDATA LÀM DỮ LIỆU ĐỒNG BỘ CHÉO
-@st.cache_data(ttl=60)
+# ĐỌC MASTERDATA LÀM DỮ LIỆU ĐỒNG BỘ CHÉO (BAO GỒM CẢ TRẠNG THÁI DUYỆT & MÃ WCS)
+@st.cache_data(ttl=15)
 def lay_du_lieu_master_data():
     try:
-        df_m = conn.read(worksheet="MasterData", ttl=60)
+        df_m = conn.read(worksheet="MasterData", ttl=15)
         if df_m is not None and not df_m.empty:
             df_m.columns = [str(c).strip() for c in df_m.columns]
             col_lsc = next((c for c in df_m.columns if any(k in c.lower() for k in ['lệnh sửa chữa', 'lsc', 'wo'])), 'Số lệnh sửa chữa')
@@ -161,11 +175,76 @@ def lay_du_lieu_master_data():
     return pd.DataFrame()
 
 df_master_ref = lay_du_lieu_master_data()
+
+# Tạo từ điển tra cứu nhanh thông tin Bảo hành từ MasterData
+master_bh_lookup = {}
+if not df_master_ref.empty and 'lsc_norm' in df_master_ref.columns:
+    for _, r_m in df_master_ref.drop_duplicates(subset=['lsc_norm']).iterrows():
+        k_m = r_m['lsc_norm']
+        if not k_m:
+            continue
+        pdbh_m = str(r_m.get('Phê duyệt bảo hành', '')).strip()
+        wcs_m = str(r_m.get('Bảng kê (WCS)', '')).strip()
+        ky_m = str(r_m.get('Kỳ phê duyệt', '')).strip()
+        muc_do_m = str(r_m.get('Mức độ phê duyệt', '')).strip()
+        tien_bh_m = clean_num_bh(r_m.get('BH hãng thanh toán', 0))
+        master_bh_lookup[k_m] = {
+            'pdbh': '' if pdbh_m.lower() in ['nan', 'none'] else pdbh_m,
+            'wcs': '' if wcs_m.lower() in ['nan', 'none'] else wcs_m,
+            'ky': '' if ky_m.lower() in ['nan', 'none'] else ky_m,
+            'muc_do': '' if muc_do_m.lower() in ['nan', 'none'] else muc_do_m,
+            'tien_bh': tien_bh_m
+        }
+
+def ap_dung_dong_bo_tu_master(df_target):
+    """Đồng bộ trạng thái Đã duyệt, Bảng kê (WCS) và Kỳ phê duyệt từ MasterData sang bảng đối soát"""
+    if df_target is None or df_target.empty or not master_bh_lookup:
+        return df_target
+
+    df_out = df_target.copy()
+    for idx, r in df_out.iterrows():
+        k_norm = r.get('lsc_norm', '')
+        info_m = master_bh_lookup.get(k_norm)
+        if not info_m:
+            continue
+
+        wcs_m = info_m['wcs']
+        ky_m = info_m['ky']
+        pdbh_m = info_m['pdbh']
+        cur_wcs_col = str(r.get('WCS Số Kỳ Cụ Thể', '')).strip()
+        cur_nhan = str(r.get('Nhãn Trạng Thái', '')).strip()
+
+        # Nếu MasterData đã có mã WCS hoặc đã xác nhận Đã duyệt
+        if wcs_m or pdbh_m == 'Đã duyệt':
+            if not cur_wcs_col or cur_wcs_col in ['Chưa duyệt', 'nan', 'None'] or 'Chờ WCS' in cur_wcs_col:
+                if wcs_m and ky_m:
+                    df_out.at[idx, 'WCS Số Kỳ Cụ Thể'] = f"Bảng kê {wcs_m} ({ky_m})"
+                elif wcs_m:
+                    df_out.at[idx, 'WCS Số Kỳ Cụ Thể'] = f"Bảng kê {wcs_m}"
+                elif ky_m:
+                    df_out.at[idx, 'WCS Số Kỳ Cụ Thể'] = f"Đã duyệt ({ky_m})"
+
+            if not any(k in cur_nhan.lower() for k in ['bỏ qua', 'từ chối', 'không duyệt', 'không claim']):
+                if clean_num_bh(r.get('Tien_WCS', 0)) > 0:
+                    df_out.at[idx, 'Nhãn Trạng Thái'] = "🟢 ĐÃ DUYỆT (Chốt Bảng Kê WCS)"
+                elif wcs_m:
+                    df_out.at[idx, 'Nhãn Trạng Thái'] = f"🟢 ĐÃ DUYỆT ({wcs_m})"
+                else:
+                    df_out.at[idx, 'Nhãn Trạng Thái'] = "🟢 ĐÃ DUYỆT (MasterData)"
+        elif pdbh_m == 'Từ chối':
+            df_out.at[idx, 'Nhãn Trạng Thái'] = "⚪ TỪ CHỐI (MasterData)"
+
+        # Làm sạch chuỗi 'nan' ở Ngày duyệt nếu có
+        if str(r.get('Ngày_Duyệt_Format', '')).strip().lower() in ['nan', 'none', 'nat', '']:
+            df_out.at[idx, 'Ngày_Duyệt_Format'] = 'Chưa duyệt'
+
+    return df_out
+
 df_bh_active = None
 is_bh_from_gsheets = False
 
-with st.expander("📥 Nạp Tệp Dữ Liệu Đối Soát (Chỉ cần nạp 2 tệp số 2 & 3 là chạy mượt mà)", expanded=True):
-    st.info("💡 **Gợi ý:** Chỉ cần nạp **2 tệp cốt lõi (Chi tiết lệnh + Cổng ĐXBH)** là hệ thống tự chạy đối soát và lấy thông tin xe từ MasterData.")
+with st.expander("📥 Nạp Tệp Dữ Liệu Đối Soát (Chỉ cần nạp 2 tệp số 2 & 3 là chạy mượt mà)", expanded=False):
+    st.info("💡 **Gợi ý:** Chỉ cần nạp **2 tệp cốt lõi (Chi tiết lệnh + Cổng ĐXBH)** là hệ thống tự chạy đối soát và tự động kế thừa mã WCS / Kỳ duyệt từ MasterData.")
     c_up1, c_up2 = st.columns(2)
     with c_up1:
         up_bh_db = st.file_uploader("1. Database Tổng (Tùy chọn - nếu không có sẽ tự lấy từ MasterData):", type=['csv', 'xlsx', 'xls'], key="bh_up_db")
@@ -244,7 +323,7 @@ if up_bh_ct and up_bh_dx:
         df_b_dx['SL_DXBH'] = df_b_dx[col_b_dx_sl].apply(clean_num_bh) if col_b_dx_sl in df_b_dx.columns else 0.0
         df_b_dx['Tien_DXBH'] = df_b_dx[col_b_dx_tien].apply(clean_num_bh) if col_b_dx_tien in df_b_dx.columns else 0.0
         df_b_dx['Kỳ_Tính_Toán_DXBH'] = df_b_dx[col_b_dx_ngay_pd].apply(tinh_ky_quyet_toan_bh)
-        df_b_dx['Ngày_Duyệt_Format'] = pd.to_datetime(df_b_dx[col_b_dx_ngay_pd], errors='coerce').dt.strftime('%d/%m/%Y %H:%M').fillna('Chưa duyệt')
+        df_b_dx['Ngày_Duyệt_Format'] = df_b_dx[col_b_dx_ngay_pd].apply(format_ngay_duyet_an_toan)
 
         df_b_dx_sub = df_b_dx.groupby(['lsc_norm', 'mavt_norm'], as_index=False).agg({
             col_b_dx_so_dx: lambda x: ", ".join(sorted(set(str(v).strip() for v in x if pd.notna(v) and str(v).strip()))),
@@ -255,6 +334,8 @@ if up_bh_ct and up_bh_dx:
             'Tien_DXBH': 'sum'
         })
         df_b_merged = pd.merge(df_b_w, df_b_dx_sub, on=['lsc_norm', 'mavt_norm'], how='left')
+        df_b_merged['Ngày_Duyệt_Format'] = df_b_merged['Ngày_Duyệt_Format'].fillna('Chưa duyệt')
+        df_b_merged['Kỳ_Tính_Toán_DXBH'] = df_b_merged['Kỳ_Tính_Toán_DXBH'].fillna('Chưa duyệt')
 
         ky_wcs_ten_txt = ""
         if up_bh_wcs:
@@ -324,7 +405,7 @@ if up_bh_ct and up_bh_dx:
                 val_ky_wcs = str(r.get('Kỳ_WCS_Duyệt', '')).strip()
                 return val_ky_wcs if val_ky_wcs else ky_wcs_ten_txt
             ky_dx = str(r.get('Kỳ_Tính_Toán_DXBH', 'Chưa duyệt')).strip()
-            if ky_dx and ky_dx != 'Chưa duyệt':
+            if ky_dx and ky_dx not in ['Chưa duyệt', 'nan', 'None']:
                 m_t = re.search(r'Tháng \d{1,2}/\d{4}', ky_dx)
                 t_str = m_t.group(0) if m_t else ky_dx
                 return f"Cổng VF ({t_str} - Chờ WCS)"
@@ -370,6 +451,9 @@ if up_bh_ct and up_bh_dx:
             return f"🔵 {tt_dx}"
 
         df_b_merged['Nhãn Trạng Thái'] = df_b_merged.apply(gan_nhan_chuyen_sau_bh, axis=1)
+        
+        # Đồng bộ ngược lại thông tin Đã duyệt & Mã WCS từ MasterData nếu có
+        df_b_merged = ap_dung_dong_bo_tu_master(df_b_merged)
         df_bh_active = df_b_merged.copy()
 
         hash_str = f"{len(df_b_ct)}_{len(df_b_dx)}_{up_bh_wcs.name if up_bh_wcs else 'no_wcs'}"
@@ -441,7 +525,9 @@ elif df_bh_active is None:
                     df_bh_active['Nhãn Trạng Thái'] = df_bh_active[col_tt_old].fillna('Chưa duyệt') if col_tt_old else 'Chưa duyệt'
                 if 'Ngày_Duyệt_Format' not in df_bh_active.columns:
                     col_ngay_pd_old = next((c for c in df_bh_active.columns if 'phê duyệt' in c.lower() and 'ngày' in c.lower()), None)
-                    df_bh_active['Ngày_Duyệt_Format'] = pd.to_datetime(df_bh_active[col_ngay_pd_old], errors='coerce').dt.strftime('%d/%m/%Y %H:%M').fillna('Chưa duyệt') if col_ngay_pd_old else 'Chưa duyệt'
+                    df_bh_active['Ngày_Duyệt_Format'] = df_bh_active[col_ngay_pd_old].apply(format_ngay_duyet_an_toan) if col_ngay_pd_old else 'Chưa duyệt'
+                else:
+                    df_bh_active['Ngày_Duyệt_Format'] = df_bh_active['Ngày_Duyệt_Format'].fillna('Chưa duyệt').astype(str).replace(['nan', 'None', 'NaT', ''], 'Chưa duyệt')
                 if 'Tiền xưởng (DMS)' not in df_bh_active.columns:
                     df_bh_active['Tiền xưởng (DMS)'] = 0.0
                 if 'Tien_DXBH' not in df_bh_active.columns:
@@ -455,6 +541,9 @@ elif df_bh_active is None:
                     df_bh_active['SL_WCS'] = 0.0
                 if 'TienCong_DMS' not in df_bh_active.columns:
                     df_bh_active['TienCong_DMS'] = 0.0
+
+                # Đồng bộ tự động thông tin đã duyệt & mã WCS từ MasterData
+                df_bh_active = ap_dung_dong_bo_tu_master(df_bh_active)
     except Exception:
         pass
 
@@ -469,10 +558,12 @@ if df_bh_active is not None and not df_bh_active.empty:
 
     with fl_b2:
         ky_thuc_te_set = set()
-        for v in df_bh_m['Kỳ_Tính_Toán_DXBH'].dropna().unique():
-            m_ky = re.search(r'Tháng (\d{1,2})/(\d{4})', str(v))
+        for v in list(df_bh_m['Kỳ_Tính_Toán_DXBH'].dropna().unique()) + list(df_bh_m['WCS Số Kỳ Cụ Thể'].dropna().unique()):
+            m_ky = re.search(r'Tháng (\d{1,2})/(\d{2,4})', str(v))
             if m_ky:
-                thang_num, nam_num = int(m_ky.group(1)), int(m_ky.group(2))
+                thang_num = int(m_ky.group(1))
+                nam_raw = int(m_ky.group(2))
+                nam_num = 2000 + nam_raw if nam_raw < 100 else nam_raw
                 if (nam_num > 2026) or (nam_num == 2026 and thang_num >= 9):
                     ky_thuc_te_set.add((nam_num, thang_num))
 
@@ -490,14 +581,20 @@ if df_bh_active is not None and not df_bh_active.empty:
     
     if sel_b_ky != "Tất cả các kỳ":
         if sel_b_ky == "Chưa duyệt":
-            df_b_filtered = df_b_filtered[df_b_filtered['Kỳ_Tính_Toán_DXBH'] == "Chưa duyệt"]
+            df_b_filtered = df_b_filtered[
+                (df_b_filtered['Kỳ_Tính_Toán_DXBH'] == "Chưa duyệt") & 
+                (df_b_filtered['WCS Số Kỳ Cụ Thể'] == "Chưa duyệt")
+            ]
         else:
-            m_sub = re.search(r'Tháng \d{1,2}/\d{4}', sel_b_ky)
+            m_sub = re.search(r'Tháng (\d{1,2})/(\d{4})', sel_b_ky)
             if m_sub:
-                chuoi_thang = m_sub.group(0)
+                thang_s = f"Tháng {int(m_sub.group(1)):02d}"
+                nam_4 = m_sub.group(2)
+                nam_2 = nam_4[-2:]
+                pattern_ky = f"{thang_s}/{nam_4}|{thang_s}/{nam_2}"
                 df_b_filtered = df_b_filtered[
-                    df_b_filtered['WCS Số Kỳ Cụ Thể'].astype(str).str.contains(chuoi_thang, na=False) |
-                    df_b_filtered['Kỳ_Tính_Toán_DXBH'].astype(str).str.contains(chuoi_thang, na=False)
+                    df_b_filtered['WCS Số Kỳ Cụ Thể'].astype(str).str.contains(pattern_ky, regex=True, na=False) |
+                    df_b_filtered['Kỳ_Tính_Toán_DXBH'].astype(str).str.contains(pattern_ky, regex=True, na=False)
                 ]
             else:
                 df_b_filtered = df_b_filtered[df_b_filtered['WCS Số Kỳ Cụ Thể'].astype(str).str.contains(sel_b_ky, na=False)]
@@ -714,8 +811,8 @@ if df_bh_active is not None and not df_bh_active.empty:
                 'Cố vấn dịch vụ': 'first',
                 'Trạng thái DMS': 'first',
                 'Thời gian đóng LSC': 'first',
-                'Ngày_Duyệt_Format': lambda x: ", ".join(sorted(set(str(v) for v in x if v != 'Chưa duyệt'))) if any(v != 'Chưa duyệt' for v in x) else 'Chưa duyệt',
-                'WCS Số Kỳ Cụ Thể': lambda x: " | ".join(sorted(set(str(v) for v in x if pd.notna(v) and str(v).strip()))),
+                'Ngày_Duyệt_Format': lambda x: ", ".join(sorted(set(str(v) for v in x if str(v).strip() not in ['Chưa duyệt', 'nan', 'None', '']))) if any(str(v).strip() not in ['Chưa duyệt', 'nan', 'None', ''] for v in x) else 'Chưa duyệt',
+                'WCS Số Kỳ Cụ Thể': lambda x: " | ".join(sorted(set(str(v) for v in x if pd.notna(v) and str(v).strip() not in ['', 'nan', 'None']))),
                 col_b_ct_mavt: 'count',
                 'Tiền xưởng (DMS)': 'sum',
                 'Tien_DXBH': 'sum',
@@ -886,7 +983,10 @@ if df_bh_active is not None and not df_bh_active.empty:
     # TAB 7: HÓA ĐƠN XUẤT NHÀ MÁY
     with t_b_inv:
         st.subheader(f"🧾 Hóa Đơn Xuất Nhà Máy ({sel_b_ky})")
-        df_b_inv_target = df_b_filtered[df_b_filtered['Kỳ_Tính_Toán_DXBH'] != 'Chưa duyệt'].copy()
+        df_b_inv_target = df_b_filtered[
+            (df_b_filtered['Kỳ_Tính_Toán_DXBH'] != 'Chưa duyệt') | 
+            (df_b_filtered['WCS Số Kỳ Cụ Thể'] != 'Chưa duyệt')
+        ].copy()
         
         if not df_b_inv_target.empty:
             if 'Số HĐ' not in df_b_inv_target.columns:
@@ -906,7 +1006,7 @@ if df_bh_active is not None and not df_bh_active.empty:
             })
 
             df_b_inv_summary['Tiền Quyết Toán'] = df_b_inv_summary.apply(
-                lambda r: r['Tien_WCS'] if r['Tien_WCS'] > 0 else r['Tien_DXBH'], axis=1
+                lambda r: r['Tien_WCS'] if r['Tien_WCS'] > 0 else (r['Tien_DXBH'] if r['Tien_DXBH'] > 0 else master_bh_lookup.get(r['lsc_norm'], {}).get('tien_bh', 0)), axis=1
             )
             df_b_inv_summary.insert(0, 'STT', range(1, len(df_b_inv_summary) + 1))
 
