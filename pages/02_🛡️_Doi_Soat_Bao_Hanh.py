@@ -82,10 +82,8 @@ def parse_ngay_linh_hoat(val):
     if pd.isna(val) or not str(val).strip() or str(val).strip().lower() in ['nan', 'none', 'nat', 'chưa duyệt']:
         return pd.NaT
     s = str(val).strip()
-    # Ưu tiên dạng YYYY-MM-DD hoặc YYYY/MM/DD
     if re.match(r'^\d{4}[/-]\d{1,2}[/-]\d{1,2}', s):
         return pd.to_datetime(s, errors='coerce')
-    # Cổng ĐXBH VinFast thường xuất MM/DD/YYYY (VD: 10/07/2026 cho tháng 10) hoặc DD/MM/YYYY
     dt = pd.to_datetime(s, errors='coerce', dayfirst=False)
     if pd.isna(dt):
         dt = pd.to_datetime(s, errors='coerce', dayfirst=True)
@@ -197,7 +195,7 @@ if not df_master_ref.empty and 'lsc_norm' in df_master_ref.columns:
         }
 
 def ap_dung_dong_bo_tu_master(df_target):
-    """Đồng bộ trạng thái Đã duyệt, Bảng kê (WCS) và Kỳ phê duyệt từ MasterData sang bảng đối soát"""
+    """Đồng bộ trạng thái Đã duyệt, Ngày duyệt, Bảng kê (WCS) và Kỳ phê duyệt từ MasterData sang bảng đối soát"""
     if df_target is None or df_target.empty or not master_bh_lookup:
         return df_target
 
@@ -234,9 +232,13 @@ def ap_dung_dong_bo_tu_master(df_target):
         elif pdbh_m == 'Từ chối':
             df_out.at[idx, 'Nhãn Trạng Thái'] = "⚪ TỪ CHỐI (MasterData)"
 
-        # Làm sạch chuỗi 'nan' ở Ngày duyệt nếu có
-        if str(r.get('Ngày_Duyệt_Format', '')).strip().lower() in ['nan', 'none', 'nat', '']:
-            df_out.at[idx, 'Ngày_Duyệt_Format'] = 'Chưa duyệt'
+        # Đồng bộ cột Ngày duyệt nếu đã có WCS / Đã duyệt trên MasterData
+        ngay_hien_tai = str(r.get('Ngày_Duyệt_Format', '')).strip()
+        if ngay_hien_tai.lower() in ['nan', 'none', 'nat', '', 'chưa duyệt']:
+            if wcs_m or pdbh_m == 'Đã duyệt':
+                df_out.at[idx, 'Ngày_Duyệt_Format'] = f"Đã duyệt ({ky_m})" if ky_m else "Đã duyệt (WCS)"
+            else:
+                df_out.at[idx, 'Ngày_Duyệt_Format'] = 'Chưa duyệt'
 
     return df_out
 
@@ -452,7 +454,7 @@ if up_bh_ct and up_bh_dx:
 
         df_b_merged['Nhãn Trạng Thái'] = df_b_merged.apply(gan_nhan_chuyen_sau_bh, axis=1)
         
-        # Đồng bộ ngược lại thông tin Đã duyệt & Mã WCS từ MasterData nếu có
+        # Đồng bộ ngược lại thông tin Đã duyệt, Ngày duyệt & Mã WCS từ MasterData nếu có
         df_b_merged = ap_dung_dong_bo_tu_master(df_b_merged)
         df_bh_active = df_b_merged.copy()
 
@@ -542,7 +544,7 @@ elif df_bh_active is None:
                 if 'TienCong_DMS' not in df_bh_active.columns:
                     df_bh_active['TienCong_DMS'] = 0.0
 
-                # Đồng bộ tự động thông tin đã duyệt & mã WCS từ MasterData
+                # Đồng bộ tự động thông tin đã duyệt, ngày duyệt & mã WCS từ MasterData
                 df_bh_active = ap_dung_dong_bo_tu_master(df_bh_active)
     except Exception:
         pass
