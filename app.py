@@ -876,7 +876,7 @@ with tab_work:
     gsm_da_hd_cnt = len(df_gsm_da_hd)
 
     mask_bh_hang = (df_hoanthanh['BH hãng thanh toán'] > 0) | (df_hoanthanh['Phân loại KH'] == 'Bảo Hành Hãng')
-    df_bh_hang = df_hoanthanh[mask_bh_hang]
+    df_bh_hang = loc_chuan_tu_29_thang_8(df_hoanthanh[mask_bh_hang], ap_dung_loc_ngay=False)
     df_bh_chua_duyet = df_bh_hang[df_bh_hang['Phê duyệt bảo hành'].isin(['Chờ duyệt', None, 'nan', ''])]
     bh_chua_duyet_cnt = len(df_bh_chua_duyet)
     bh_chua_duyet_amt = df_bh_chua_duyet.apply(lambda r: r['BH hãng thanh toán'] if r['BH hãng thanh toán'] > 0 else r['Số tiền thanh toán cuối'], axis=1).sum() if len(df_bh_chua_duyet) > 0 else 0
