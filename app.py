@@ -186,7 +186,7 @@ def clean_tien_series(ser):
 def doc_danh_sach_gsm_tu_gsheet():
     gsm_keys = set()
     try:
-        df_gsm = conn.read(worksheet="GSM_List", ttl=5)
+        df_gsm = conn.read(worksheet="GSM_List", ttl=0)
         if df_gsm is not None:
             for col_name in df_gsm.columns:
                 c_str = str(col_name).strip()
@@ -294,7 +294,6 @@ def doc_file_db(file_obj):
         if k in df.columns and v not in df.columns:
             df = df.rename(columns={k: v})
 
-    # NẾU LÀ FILE MẪU DMS MỚI (work-order-details): TỰ ĐỘNG GOM DÒNG & TRỪ GIẢM GIÁ
     if 'Số lệnh sửa chữa' in df.columns and ('TT chưa GG' in df.columns or 'Mô tả sản phẩm' in df.columns):
         col_lsc = 'Số lệnh sửa chữa'
         col_type = next((c for c in df.columns if 'loại sản phẩm' in c.lower()), 'Loại sản phẩm')
@@ -439,14 +438,15 @@ def loc_chuan_tu_29_thang_8(df_target, ap_dung_loc_ngay=False):
     df_res = df_res.reset_index(drop=True)
     return df_res
 
+@st.cache_data(ttl=120, show_spinner="⏳ Đang đồng bộ dữ liệu mới nhất từ Google Sheets...")
 def load_data_from_gsheets():
     try:
-        df_m = conn.read(worksheet="MasterData", ttl=5)
+        df_m = conn.read(worksheet="MasterData", ttl=0)
     except Exception:
         df_m = pd.DataFrame(columns=TAT_CA_COT)
 
     if df_m is None or len(df_m) == 0 or 'Số lệnh sửa chữa' not in df_m.columns:
-        df_m = pd.DataFrame(columns=TAT_CA_COT)
+        return pd.DataFrame(columns=TAT_CA_COT)
     
     df_m.columns = [str(c).strip() for c in df_m.columns]
     
@@ -466,38 +466,38 @@ def load_data_from_gsheets():
         if c in df_m.columns:
             df_m[c] = pd.to_numeric(clean_tien_series(df_m[c]), errors='coerce').fillna(0.0).astype(float)
 
+    # XỬ LÝ VECTORIZED TỐC ĐỘ CAO
     gsm_keys_set = doc_danh_sach_gsm_tu_gsheet()
-    for idx, row in df_m.iterrows():
-        cur_pl = str(row.get('Phân loại KH', '')).strip()
-        lsc_val = row.get('Số lệnh sửa chữa', '')
-        is_gsm_match = norm_lsc_key(lsc_val) in gsm_keys_set or lay_loi_ma_wo(lsc_val) in gsm_keys_set
-        
-        if is_gsm_match:
-            df_m.at[idx, 'Phân loại KH'] = "GSM Công nợ"
-        else:
-            if cur_pl == "GSM Công nợ":
-                if float(row.get('BH hãng thanh toán', 0) or 0) > 0:
-                    df_m.at[idx, 'Phân loại KH'] = "Bảo Hành Hãng"
-                elif float(row.get('BH thanh toán', 0) or 0) > 0:
-                    df_m.at[idx, 'Phân loại KH'] = "Bảo Hiểm"
-                elif float(row.get('Nội bộ thanh toán', 0) or 0) > 0:
-                    df_m.at[idx, 'Phân loại KH'] = "Nội Bộ / PDI"
-                else:
-                    df_m.at[idx, 'Phân loại KH'] = "KH Thông Thường"
-            elif cur_pl in ["Bảo Hiểm", "Bảo Hành Hãng", "Nội Bộ / PDI"]:
-                pass
-            elif not cur_pl or cur_pl in ['nan', 'None']:
-                df_m.at[idx, 'Phân loại KH'] = "KH Thông Thường"
+    if gsm_keys_set:
+        lsc_norm_ser = df_m['Số lệnh sửa chữa'].apply(norm_lsc_key)
+        lsc_core_ser = df_m['Số lệnh sửa chữa'].apply(lay_loi_ma_wo)
+        is_gsm_mask = lsc_norm_ser.isin(gsm_keys_set) | lsc_core_ser.isin(gsm_keys_set)
+    else:
+        is_gsm_mask = pd.Series(False, index=df_m.index)
 
-        # Tự động chuẩn hóa trạng thái Phê duyệt bảo hành cho mọi lệnh thuộc luồng Bảo Hành Hãng
-        wcs_val = str(row.get('Bảng kê (WCS)', '')).strip()
-        pdbh_val = str(row.get('Phê duyệt bảo hành', '')).strip()
-        is_bh_hang = (float(row.get('BH hãng thanh toán', 0) or 0) > 0) or (str(df_m.at[idx, 'Phân loại KH']).strip() == "Bảo Hành Hãng")
+    df_m.loc[is_gsm_mask, 'Phân loại KH'] = "GSM Công nợ"
 
-        if wcs_val and wcs_val not in ['nan', 'None', ''] and pdbh_val in ['', 'Chờ duyệt', 'nan', 'None', 'NaN']:
-            df_m.at[idx, 'Phê duyệt bảo hành'] = "Đã duyệt"
-        elif is_bh_hang and pdbh_val in ['', 'nan', 'None', 'NaN']:
-            df_m.at[idx, 'Phê duyệt bảo hành'] = "Chờ duyệt"
+    not_gsm_mask = ~is_gsm_mask
+    cur_pl_ser = df_m['Phân loại KH'].astype(str).str.strip()
+    need_reclassify = not_gsm_mask & (cur_pl_ser.isin(['GSM Công nợ', '', 'nan', 'None']))
+
+    if need_reclassify.any():
+        df_m.loc[need_reclassify, 'Phân loại KH'] = "KH Thông Thường"
+        df_m.loc[need_reclassify & (df_m['Nội bộ thanh toán'] > 0), 'Phân loại KH'] = "Nội Bộ / PDI"
+        df_m.loc[need_reclassify & (df_m['BH thanh toán'] > 0), 'Phân loại KH'] = "Bảo Hiểm"
+        df_m.loc[need_reclassify & (df_m['BH hãng thanh toán'] > 0), 'Phân loại KH'] = "Bảo Hành Hãng"
+
+    # Tự động chuẩn hóa trạng thái Phê duyệt bảo hành cho mọi lệnh Bảo Hành Hãng
+    wcs_clean = df_m['Bảng kê (WCS)'].astype(str).str.strip()
+    pdbh_clean = df_m['Phê duyệt bảo hành'].astype(str).str.strip()
+    is_bh_hang = (df_m['BH hãng thanh toán'] > 0) | (df_m['Phân loại KH'].astype(str).str.strip() == "Bảo Hành Hãng")
+
+    mask_da_duyet_wcs = (~wcs_clean.isin(['', 'nan', 'None'])) & (pdbh_clean.isin(['', 'Chờ duyệt', 'nan', 'None', 'NaN']))
+    df_m.loc[mask_da_duyet_wcs, 'Phê duyệt bảo hành'] = "Đã duyệt"
+
+    pdbh_after = df_m['Phê duyệt bảo hành'].astype(str).str.strip()
+    mask_cho_duyet = is_bh_hang & (pdbh_after.isin(['', 'nan', 'None', 'NaN']))
+    df_m.loc[mask_cho_duyet, 'Phê duyệt bảo hành'] = "Chờ duyệt"
 
     df_m = dong_bo_hoa_don(df_m)
     df_m = chuan_hoa_kieu_du_lieu(df_m)
@@ -512,6 +512,7 @@ def save_data_to_gsheets(df_to_save):
         if c in df_clean.columns:
             df_clean[c] = df_clean[c].fillna('').astype(str)
     conn.update(worksheet="MasterData", data=df_clean)
+    load_data_from_gsheets.clear()
 
 def format_sheet_in_workbook(ws, sheet_name, cols_to_hide=None):
     font_header = Font(name='Segoe UI', size=11, bold=True, color='FFFFFF')
@@ -729,12 +730,17 @@ with st.sidebar:
     else:
         st.success(f"Xin chào: **{st.session_state.username}** (Admin)")
         st.caption("🟢 Trạng thái: Đã ghi nhớ đăng nhập 10 ngày")
-        if st.button("🚪 Đăng Xuất"):
+        if st.button("🚪 Đăng Xuất", use_container_width=True):
             st.session_state.logged_in = False
             st.session_state.username = ""
             if "auth_token" in st.query_params:
                 del st.query_params["auth_token"]
             st.rerun()
+
+    st.markdown("---")
+    if st.button("🔄 Làm Mới Dữ Liệu Ngay", use_container_width=True):
+        st.cache_data.clear()
+        st.rerun()
 
 # --- GIAO DIỆN CHÍNH ---
 st.title("🚗 Quản Trị Dịch Vụ, Hóa Đơn & Đối Soát Cyber")
@@ -821,7 +827,6 @@ with tab_work:
 
     now = pd.Timestamp.now()
     thang_hien_tai_str = now.strftime("Tháng %m/%Y")
-    dau_thang_hien_tai = pd.Timestamp(year=now.year, month=now.month, day=1)
 
     def tinh_ky_quan_tri_luy_ke(row):
         shd = str(row.get('Số hóa đơn', '')).strip()
@@ -1276,6 +1281,7 @@ if is_admin:
                     tien_trinh = subprocess.run([sys.executable, FILE_BOT_DMS], capture_output=True, text=True)
                     log_moi = doc_log_dong_bo()
                     if log_moi and "Thành công" in log_moi.get("trang_thai", ""):
+                        load_data_from_gsheets.clear()
                         st.toast("✅ Đã kéo lệnh và cập nhật Google Sheets thành công!")
                         hien_thi_popup_dong_bo(log_moi)
                     else:
@@ -1530,7 +1536,7 @@ if is_admin:
                 st.success(f"✅ ĐÃ KHỚP & LƯU LÊN GOOGLE SHEETS! Khớp và gộp {len(matched_records)} lệnh.")
                 st.rerun()
 
-    # TAB 4: IMPORT BẢO HÀNH (NỐI DỒN NHIỀU ĐỢT WCS + CHỌN KỲ PHÊ DUYỆT ĐỔ XUỐNG)
+    # TAB 4: IMPORT BẢO HÀNH
     with tab_bh_import:
         st.subheader("🛡️ Import Danh Sách Phê Duyệt Bảo Hành Hãng (Hỗ Trợ Nhiều Đợt WCS)")
         st.info("💡 Tự động gom và nối dồn nhiều mã **Bảng kê (WCS)** & **Kỳ phê duyệt** cho cùng 1 lệnh WO (không ghi đè mất các đợt duyệt trước).")
@@ -1656,7 +1662,7 @@ if is_admin:
                 st.success(f"✅ ĐÃ CẬP NHẬT THÀNH CÔNG! Đã đối soát và nối dồn Bảng kê (WCS) + Kỳ phê duyệt (**{s_ky_phe_duyet}**) cho **{bh_updated}** lệnh WO trên Google Sheets.")
                 st.rerun()
 
-    # TAB 5: QUẢN LÝ CÔNG NỢ GSM (ĐỌC TỪ SHEET GSM_List)
+    # TAB 5: QUẢN LÝ CÔNG NỢ GSM
     with tab_gsm_import:
         st.subheader("🚕 Quản Lý Công Nợ GSM (Đồng Bộ Google Sheets)")
         st.info("📌 **Quy tắc:** Dữ liệu tự động lấy từ sheet `GSM_List` trên file Google Sheets của bạn. Bạn có thể mở file Google Sheets dán thêm mã bất cứ lúc nào.")
@@ -1665,6 +1671,7 @@ if is_admin:
         st.write(f"📊 Hiện tại hệ thống đang nhận diện: **{len(gsm_keys_set)}** mã WO GSM.")
 
         if st.button("🔄 Nạp Lại Dữ Liệu Từ Google Sheets", type="primary", use_container_width=True):
+            load_data_from_gsheets.clear()
             st.rerun()
 
         st.markdown("---")
