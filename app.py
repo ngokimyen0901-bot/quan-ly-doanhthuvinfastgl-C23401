@@ -397,12 +397,24 @@ def dong_bo_hoa_don(df_target):
     df_res.loc[mask_chua_hd, 'Giá trị xuất hóa đơn'] = 0.0
     return df_res
 
+def chuan_hoa_chuoi_nhieu_ngay(val):
+    if pd.isna(val) or val is None:
+        return ""
+    s = str(val).strip()
+    if s.lower() in ['nan', 'none', '', 'nat']:
+        return ""
+    # Tách theo dấu phẩy nếu 1 lệnh có nhiều ngày xuất hóa đơn
+    parts = [clean_ngay_chuan(p.strip()) for p in s.split(',') if p.strip()]
+    return ", ".join(parts)
+
 def chuan_hoa_kieu_du_lieu(df_input):
     df_out = df_input.copy()
     for col in TEXT_COLUMNS:
         if col in df_out.columns:
             if col == 'Số lệnh sửa chữa':
                 df_out[col] = df_out[col].fillna('').astype(str).apply(clean_lsc_giu_gach)
+            elif col == 'Ngày xuất hóa đơn':
+                df_out[col] = df_out[col].apply(chuan_hoa_chuoi_nhieu_ngay)
             else:
                 df_out[col] = df_out[col].fillna('').astype(str).replace(['nan', 'None', 'NaN'], '')
     
