@@ -61,15 +61,13 @@ COT_THEM = [
     'Bảng kê (WCS)', 
     'Kỳ phê duyệt'
 ]
-COT_HOA_DON = ['Số hóa đơn', 'Ngày xuất hóa đơn', 'Giá trị xuất hóa đơn', 'Ghi chú']
-
-TAT_CA_COT = COT_DINH_DANH + COT_TIEN + COT_THEM + COT_HOA_DON
+COT_HOA_DON = ['Số hóa đơn', 'Ngày xuất hóa đơn', 'Giá trị xuất hóa đơn', 'Ghi chú', 'Yêu cầu khách hàng']
 
 TEXT_COLUMNS = [
     'Số lệnh sửa chữa', 'Trạng thái', 'Cố vấn dịch vụ', 'Tên khách hàng',
     'Biển số', 'Xe GSM', 'Phân loại KH', 
     'Phê duyệt bảo hành', 'Mức độ phê duyệt', 'Bảng kê (WCS)', 'Kỳ phê duyệt',
-    'Số hóa đơn', 'Ngày xuất hóa đơn', 'Ghi chú'
+    'Số hóa đơn', 'Ngày xuất hóa đơn', 'Ghi chú', 'Yêu cầu khách hàng'
 ]
 
 TRANG_THAI_HOAN_THANH = ['Đã đóng', 'Sẵn sàng bàn giao']
