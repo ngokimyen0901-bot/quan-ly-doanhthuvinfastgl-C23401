@@ -277,12 +277,14 @@ def doc_file_cyber(file_obj):
             cyber_keys.add(norm_lsc_key(val_clean))
     return cyber_keys
 
-def doc_file_db(file_obj):
-    if file_obj.name.lower().endswith('.csv'):
-        df = pd.read_csv(file_obj)
-    else:
-        df = pd.read_excel(file_obj)
-    df.columns = [str(c).strip() for c in df.columns]
+# Giữ riêng cột 'Yêu cầu khách hàng' — KHÔNG ghi vào cột 'Ghi chú' chung
+    col_yc_kh = next((c for c in df.columns if 'yêu cầu khách hàng' in c.lower() or 'yêu cầu kh' in c.lower()), None)
+    if col_yc_kh and col_yc_kh != 'Yêu cầu khách hàng':
+        df['Yêu cầu khách hàng'] = df[col_yc_kh].fillna('').astype(str).replace(['nan', 'None', 'NaN'], '').str.strip()
+    elif 'Yêu cầu khách hàng' not in df.columns:
+        df['Yêu cầu khách hàng'] = ""
+
+    return df
 
     rename_dict = {
         'Lệnh sửa chữa': 'Số lệnh sửa chữa',
