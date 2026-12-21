@@ -1,5 +1,6 @@
 import streamlit as st
 import pandas as pd
+import numpy as np
 import io
 import os
 import re
@@ -301,6 +302,7 @@ def doc_file_db(file_obj):
         col_cvdv = next((c for c in df.columns if 'cố vấn' in c.lower()), 'Cố vấn dịch vụ')
         col_pbill = next((c for c in df.columns if 'classification' in c.lower() or 'p/bill' in c.lower()), 'P/bill classification')
         col_tg_dong = next((c for c in df.columns if 'thời gian đóng' in c.lower() or 'ngày quyết toán' in c.lower() or 'ngày tạo' in c.lower()), 'Thời gian đóng LSC')
+        col_yc_kh = next((c for c in df.columns if 'yêu cầu khách hàng' in c.lower() or 'yêu cầu kh' in c.lower()), None)
         
         df['val_chua_gg'] = pd.to_numeric(clean_tien_series(df['TT chưa GG'] if 'TT chưa GG' in df.columns else df.get('Đơn giá', 0)), errors='coerce').fillna(0)
         df['val_gg'] = pd.to_numeric(clean_tien_series(df['Giảm giá đại lý'] if 'Giảm giá đại lý' in df.columns else 0), errors='coerce').fillna(0)
@@ -344,6 +346,11 @@ def doc_file_db(file_obj):
             cvdv_val = str(group[col_cvdv].iloc[0]).strip() if col_cvdv in group.columns else ""
             tg_val = str(group[col_tg_dong].dropna().iloc[0]).strip() if col_tg_dong in group.columns and len(group[col_tg_dong].dropna()) > 0 else ""
 
+            yc_kh_val = ""
+            if col_yc_kh and col_yc_kh in group.columns:
+                ds_yc = [str(v).strip() for v in group[col_yc_kh].dropna().unique() if str(v).strip() and str(v).strip().lower() not in ['nan', 'none']]
+                yc_kh_val = " | ".join(ds_yc)
+
             row_dict = {
                 'Số lệnh sửa chữa': clean_lsc_giu_gach(lsc_code),
                 'Trạng thái': tt_val,
@@ -375,11 +382,20 @@ def doc_file_db(file_obj):
                 'Số hóa đơn': '',
                 'Ngày xuất hóa đơn': '',
                 'Giá trị xuất hóa đơn': 0.0,
-                'Ghi chú': ''
+                'Ghi chú': yc_kh_val
             }
             rows_aggregated.append(row_dict)
 
         df = pd.DataFrame(rows_aggregated)
+
+    # Tự động đưa cột 'Yêu cầu khách hàng' vào cột 'Ghi chú' (cho cả file tổng hợp database.csv)
+    col_yc_kh = next((c for c in df.columns if 'yêu cầu khách hàng' in c.lower() or 'yêu cầu kh' in c.lower()), None)
+    if col_yc_kh:
+        if 'Ghi chú' not in df.columns:
+            df['Ghi chú'] = ""
+        yc_ser = df[col_yc_kh].fillna('').astype(str).replace(['nan', 'None', 'NaN'], '').str.strip()
+        gc_ser = df['Ghi chú'].fillna('').astype(str).replace(['nan', 'None', 'NaN'], '').str.strip()
+        df['Ghi chú'] = np.where((gc_ser == '') & (yc_ser != ''), yc_ser, gc_ser)
 
     return df
 
@@ -403,7 +419,6 @@ def chuan_hoa_chuoi_nhieu_ngay(val):
     s = str(val).strip()
     if s.lower() in ['nan', 'none', '', 'nat']:
         return ""
-    # Tách theo dấu phẩy nếu 1 lệnh có nhiều ngày xuất hóa đơn
     parts = [clean_ngay_chuan(p.strip()) for p in s.split(',') if p.strip()]
     return ", ".join(parts)
 
@@ -1311,7 +1326,7 @@ if is_admin:
 
         st.divider()
         st.subheader("Nạp file dữ liệu phân phối VinFast định kỳ")
-        st.info("💡 Tự động lấy giá cuối cùng sau chiết khấu và tự động phân loại C, W, I theo số tiền thanh toán thực tế.")
+        st.info("💡 Tự động lấy giá cuối cùng sau chiết khấu, tự động điền **Yêu cầu khách hàng** vào **Ghi chú** và phân loại C, W, I.")
         up_db = st.file_uploader("Kéo thả file Database mới vào đây (.xlsx hoặc .csv)", type=['csv', 'xlsx'], key='up_dms')
 
         if up_db:
@@ -1406,6 +1421,13 @@ if is_admin:
                                 val_new = str(row[col]).strip()
                                 if val_new and val_new not in ['nan', 'None']:
                                     df_master.at[m_idx, col] = row[col]
+
+                        # Nếu Ghi chú trên MasterData đang trống mà file DMS mới có Yêu cầu KH -> tự điền vào
+                        val_yc_new = str(row.get('Ghi chú', '')).strip()
+                        if val_yc_new and val_yc_new not in ['nan', 'None']:
+                            cur_gc = str(df_master.at[m_idx, 'Ghi chú']).strip()
+                            if not cur_gc or cur_gc in ['nan', 'None']:
+                                df_master.at[m_idx, 'Ghi chú'] = val_yc_new
                     
                     if i % 30 == 0:
                         pct = int(10 + (i / max(total_inc, 1)) * 80)
@@ -1677,19 +1699,97 @@ if is_admin:
     # TAB 5: QUẢN LÝ CÔNG NỢ GSM
     with tab_gsm_import:
         st.subheader("🚕 Quản Lý Công Nợ GSM (Đồng Bộ Google Sheets)")
-        st.info("📌 **Quy tắc:** Dữ liệu tự động lấy từ sheet `GSM_List` trên file Google Sheets của bạn. Bạn có thể mở file Google Sheets dán thêm mã bất cứ lúc nào.")
+        st.info("📌 **Quy tắc:** Dữ liệu tự động lấy từ sheet `GSM_List` trên file Google Sheets của bạn. Bạn có thể dán thêm mã WO GSM bằng tay ngay bên dưới hoặc cập nhật trực tiếp trên Google Sheets.")
 
         gsm_keys_set = doc_danh_sach_gsm_tu_gsheet()
-        st.write(f"📊 Hiện tại hệ thống đang nhận diện: **{len(gsm_keys_set)}** mã WO GSM.")
+        col_g_info, col_g_reload = st.columns([6, 4])
+        with col_g_info:
+            st.write(f"📊 Hiện tại hệ thống đang nhận diện: **{len(gsm_keys_set)}** mã WO GSM trong `GSM_List`.")
+        with col_g_reload:
+            if st.button("🔄 Nạp Lại Dữ Liệu Từ Google Sheets", type="secondary", use_container_width=True):
+                load_data_from_gsheets.clear()
+                st.rerun()
 
-        if st.button("🔄 Nạp Lại Dữ Liệu Từ Google Sheets", type="primary", use_container_width=True):
-            load_data_from_gsheets.clear()
-            st.rerun()
+        # --- PHẦN NHẬP TAY MÃ WO GSM ---
+        with st.expander("✍️ Nhập tay mã WO GSM (Chỉ hiện các lệnh chưa phân loại GSM)", expanded=True):
+            raw_gsm_input = st.text_area(
+                "Dán các mã WO GSM vào đây (mỗi dòng 1 mã, hoặc cách nhau bằng dấu phẩy):",
+                placeholder="VD:\nC23401-WO-261215-0012\nC23401-WO-261216-0005",
+                height=110,
+                key="txt_manual_gsm"
+            )
+
+            if raw_gsm_input.strip():
+                tokens = [t.strip() for t in re.split(r'[\n,; \t]+', raw_gsm_input) if len(t.strip()) >= 6]
+                norm_tokens = {norm_lsc_key(t) for t in tokens if norm_lsc_key(t)}
+                core_tokens = {lay_loi_ma_wo(t) for t in tokens if lay_loi_ma_wo(t)}
+
+                df_candidates = df_master.copy()
+                df_candidates['_norm'] = df_candidates['Số lệnh sửa chữa'].apply(norm_lsc_key)
+                df_candidates['_core'] = df_candidates['Số lệnh sửa chữa'].apply(lay_loi_ma_wo)
+
+                mask_match = df_candidates['_norm'].isin(norm_tokens) | df_candidates['_core'].isin(core_tokens)
+                mask_not_gsm = (
+                    (df_candidates['Phân loại KH'].astype(str).str.strip() != 'GSM Công nợ') &
+                    (~df_candidates['_norm'].isin(gsm_keys_set)) &
+                    (~df_candidates['_core'].isin(gsm_keys_set))
+                )
+
+                df_new_gsm = df_candidates[mask_match & mask_not_gsm].drop(columns=['_norm', '_core']).copy()
+                so_da_co_gsm = int((mask_match & (~mask_not_gsm)).sum())
+
+                if so_da_co_gsm > 0:
+                    st.caption(f"ℹ️ Đã tự động ẩn **{so_da_co_gsm}** lệnh vì đã nằm sẵn trong danh sách GSM công nợ.")
+
+                if not df_new_gsm.empty:
+                    st.success(f"🔎 Tìm thấy **{len(df_new_gsm)}** lệnh đang treo ở danh mục khác (chưa phân loại GSM):")
+                    cols_cand_show = ['Số lệnh sửa chữa', 'Trạng thái', 'Biển số', 'Tên khách hàng', 'Phân loại KH', 'Số tiền thanh toán cuối', 'Ghi chú']
+                    cols_cand_show = [c for c in cols_cand_show if c in df_new_gsm.columns]
+                    st.dataframe(
+                        df_new_gsm[cols_cand_show],
+                        use_container_width=True,
+                        hide_index=True,
+                        column_config={
+                            "Số tiền thanh toán cuối": st.column_config.NumberColumn("Tổng TT cuối", format="%,d đ"),
+                            "Ghi chú": st.column_config.TextColumn("Ghi chú (Yêu cầu KH)", width="large")
+                        }
+                    )
+
+                    if st.button("🚀 Chuyển Sang GSM Công Nợ & Đồng Bộ Lên Google Sheets", type="primary", use_container_width=True):
+                        with st.spinner("⏳ Đang cập nhật GSM_List và MasterData trên Google Sheets..."):
+                            new_wo_list = df_new_gsm['Số lệnh sửa chữa'].tolist()
+                            new_norm_set = {norm_lsc_key(w) for w in new_wo_list}
+                            mask_upd = df_master['Số lệnh sửa chữa'].apply(norm_lsc_key).isin(new_norm_set)
+                            df_master.loc[mask_upd, 'Phân loại KH'] = 'GSM Công nợ'
+                            save_data_to_gsheets(df_master)
+
+                            try:
+                                df_gsm_old = conn.read(worksheet="GSM_List", ttl=0)
+                                if df_gsm_old is None or df_gsm_old.empty:
+                                    df_gsm_old = pd.DataFrame(columns=['Số lệnh sửa chữa'])
+                                col0 = df_gsm_old.columns[0]
+                                old_vals = [str(x).strip() for x in df_gsm_old[col0].dropna().tolist()]
+                            except Exception:
+                                col0 = 'Số lệnh sửa chữa'
+                                old_vals = []
+
+                            existing_norm_old = {norm_lsc_key(x) for x in old_vals}
+                            for w in new_wo_list:
+                                if norm_lsc_key(w) not in existing_norm_old:
+                                    old_vals.append(w)
+                                    existing_norm_old.add(norm_lsc_key(w))
+
+                            conn.update(worksheet="GSM_List", data=pd.DataFrame({col0: old_vals}))
+                            load_data_from_gsheets.clear()
+                            st.success(f"✅ Đã chuyển **{len(new_wo_list)}** lệnh sang **GSM Công nợ** và đồng bộ xong lên `GSM_List` + `MasterData`!")
+                            st.rerun()
+                else:
+                    st.warning("Không có lệnh mới nào cần chuyển (tất cả mã dán vào đã thuộc GSM công nợ hoặc chưa tồn tại trên MasterData).")
 
         st.markdown("---")
         df_gsm_view = df_master[(df_master['Phân loại KH'] == 'GSM Công nợ') & (df_master['Trạng thái'].isin(TRANG_THAI_HOAN_THANH))].copy()
         
-        c_f_g1, c_f_g2 = st.columns([3, 5])
+        c_f_g1, _ = st.columns([3, 5])
         with c_f_g1:
             loc_tinh_trang_gsm = st.selectbox("Xem tình trạng nợ:", ["Tất cả", "🔴 Chỉ lệnh ĐANG TREO NỢ (Chưa có HĐ)", "🟢 Chỉ lệnh ĐÃ XUẤT HĐ (Đã quyết toán)"])
 
@@ -1708,7 +1808,8 @@ if is_admin:
             
             cfg_gsm = {
                 "KH thanh toán": st.column_config.NumberColumn("KH thanh toán", format="%,d đ"),
-                "Số tiền thanh toán cuối": st.column_config.NumberColumn("Tổng TT cuối", format="%,d đ")
+                "Số tiền thanh toán cuối": st.column_config.NumberColumn("Tổng TT cuối", format="%,d đ"),
+                "Ghi chú": st.column_config.TextColumn("Ghi chú (Yêu cầu KH)", width="large")
             }
             st.dataframe(df_gsm_view[cols_gsm_show], use_container_width=True, hide_index=True, column_config=cfg_gsm)
         else:
