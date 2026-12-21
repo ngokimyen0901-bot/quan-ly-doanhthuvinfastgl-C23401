@@ -1806,12 +1806,19 @@ if is_admin:
             cols_gsm_show = ['Số lệnh sửa chữa', 'Trạng thái', 'Biển số', 'Tên khách hàng', 'KH thanh toán', 'Số tiền thanh toán cuối', 'Số hóa đơn', 'Ngày xuất hóa đơn', 'Tình trạng HĐ', 'Ghi chú']
             cols_gsm_show = [c for c in cols_gsm_show if c in df_gsm_view.columns]
             
-            cfg_gsm = {
-                "KH thanh toán": st.column_config.NumberColumn("KH thanh toán", format="%,d đ"),
-                "Số tiền thanh toán cuối": st.column_config.NumberColumn("Tổng TT cuối", format="%,d đ"),
-                "Ghi chú": st.column_config.TextColumn("Ghi chú (Yêu cầu KH)", width="large")
-            }
-            st.dataframe(df_gsm_view[cols_gsm_show], use_container_width=True, hide_index=True, column_config=cfg_gsm)
+            # Ở bảng xem trước khi dán tay mã WO GSM:
+cols_cand_show = ['Số lệnh sửa chữa', 'Trạng thái', 'Biển số', 'Tên khách hàng', 'Phân loại KH', 'Số tiền thanh toán cuối', 'Yêu cầu khách hàng']
+
+# Ở bảng danh sách Công nợ GSM bên dưới:
+cols_gsm_show = ['Số lệnh sửa chữa', 'Trạng thái', 'Biển số', 'Tên khách hàng', 'KH thanh toán', 'Số tiền thanh toán cuối', 'Số hóa đơn', 'Ngày xuất hóa đơn', 'Tình trạng HĐ', 'Yêu cầu khách hàng']
+cols_gsm_show = [c for c in cols_gsm_show if c in df_gsm_view.columns]
+
+cfg_gsm = {
+    "KH thanh toán": st.column_config.NumberColumn("KH thanh toán", format="%,d đ"),
+    "Số tiền thanh toán cuối": st.column_config.NumberColumn("Tổng TT cuối", format="%,d đ"),
+    "Yêu cầu khách hàng": st.column_config.TextColumn("Ghi chú (Yêu cầu KH)", width="large")
+}
+st.dataframe(df_gsm_view[cols_gsm_show], use_container_width=True, hide_index=True, column_config=cfg_gsm)
         else:
             st.warning("⚠️ Chưa tìm thấy mã WO GSM nào. Hãy kiểm tra sheet `GSM_List` trên Google Sheets của bạn.")
 
