@@ -63,6 +63,8 @@ COT_THEM = [
 ]
 COT_HOA_DON = ['Số hóa đơn', 'Ngày xuất hóa đơn', 'Giá trị xuất hóa đơn', 'Ghi chú', 'Yêu cầu khách hàng']
 
+TAT_CA_COT = COT_DINH_DANH + COT_TIEN + COT_THEM + COT_HOA_DON
+
 TEXT_COLUMNS = [
     'Số lệnh sửa chữa', 'Trạng thái', 'Cố vấn dịch vụ', 'Tên khách hàng',
     'Biển số', 'Xe GSM', 'Phân loại KH', 
@@ -277,14 +279,12 @@ def doc_file_cyber(file_obj):
             cyber_keys.add(norm_lsc_key(val_clean))
     return cyber_keys
 
-# Giữ riêng cột 'Yêu cầu khách hàng' — KHÔNG ghi vào cột 'Ghi chú' chung
-    col_yc_kh = next((c for c in df.columns if 'yêu cầu khách hàng' in c.lower() or 'yêu cầu kh' in c.lower()), None)
-    if col_yc_kh and col_yc_kh != 'Yêu cầu khách hàng':
-        df['Yêu cầu khách hàng'] = df[col_yc_kh].fillna('').astype(str).replace(['nan', 'None', 'NaN'], '').str.strip()
-    elif 'Yêu cầu khách hàng' not in df.columns:
-        df['Yêu cầu khách hàng'] = ""
-
-    return df
+def doc_file_db(file_obj):
+    if file_obj.name.lower().endswith('.csv'):
+        df = pd.read_csv(file_obj)
+    else:
+        df = pd.read_excel(file_obj)
+    df.columns = [str(c).strip() for c in df.columns]
 
     rename_dict = {
         'Lệnh sửa chữa': 'Số lệnh sửa chữa',
@@ -382,20 +382,19 @@ def doc_file_cyber(file_obj):
                 'Số hóa đơn': '',
                 'Ngày xuất hóa đơn': '',
                 'Giá trị xuất hóa đơn': 0.0,
-                'Ghi chú': yc_kh_val
+                'Ghi chú': '',
+                'Yêu cầu khách hàng': yc_kh_val
             }
             rows_aggregated.append(row_dict)
 
         df = pd.DataFrame(rows_aggregated)
 
-    # Tự động đưa cột 'Yêu cầu khách hàng' vào cột 'Ghi chú' (cho cả file tổng hợp database.csv)
+    # Giữ riêng cột 'Yêu cầu khách hàng' — KHÔNG ghi vào cột 'Ghi chú' chung
     col_yc_kh = next((c for c in df.columns if 'yêu cầu khách hàng' in c.lower() or 'yêu cầu kh' in c.lower()), None)
-    if col_yc_kh:
-        if 'Ghi chú' not in df.columns:
-            df['Ghi chú'] = ""
-        yc_ser = df[col_yc_kh].fillna('').astype(str).replace(['nan', 'None', 'NaN'], '').str.strip()
-        gc_ser = df['Ghi chú'].fillna('').astype(str).replace(['nan', 'None', 'NaN'], '').str.strip()
-        df['Ghi chú'] = np.where((gc_ser == '') & (yc_ser != ''), yc_ser, gc_ser)
+    if col_yc_kh and col_yc_kh != 'Yêu cầu khách hàng':
+        df['Yêu cầu khách hàng'] = df[col_yc_kh].fillna('').astype(str).replace(['nan', 'None', 'NaN'], '').str.strip()
+    elif 'Yêu cầu khách hàng' not in df.columns:
+        df['Yêu cầu khách hàng'] = ""
 
     return df
 
@@ -1326,7 +1325,7 @@ if is_admin:
 
         st.divider()
         st.subheader("Nạp file dữ liệu phân phối VinFast định kỳ")
-        st.info("💡 Tự động lấy giá cuối cùng sau chiết khấu, tự động điền **Yêu cầu khách hàng** vào **Ghi chú** và phân loại C, W, I.")
+        st.info("💡 Tự động lấy giá cuối cùng sau chiết khấu, giữ riêng **Yêu cầu khách hàng** cho Tab 5 (GSM Công nợ) và phân loại C, W, I.")
         up_db = st.file_uploader("Kéo thả file Database mới vào đây (.xlsx hoặc .csv)", type=['csv', 'xlsx'], key='up_dms')
 
         if up_db:
@@ -1421,13 +1420,6 @@ if is_admin:
                                 val_new = str(row[col]).strip()
                                 if val_new and val_new not in ['nan', 'None']:
                                     df_master.at[m_idx, col] = row[col]
-
-                        # Nếu Ghi chú trên MasterData đang trống mà file DMS mới có Yêu cầu KH -> tự điền vào
-                        val_yc_new = str(row.get('Ghi chú', '')).strip()
-                        if val_yc_new and val_yc_new not in ['nan', 'None']:
-                            cur_gc = str(df_master.at[m_idx, 'Ghi chú']).strip()
-                            if not cur_gc or cur_gc in ['nan', 'None']:
-                                df_master.at[m_idx, 'Ghi chú'] = val_yc_new
                     
                     if i % 30 == 0:
                         pct = int(10 + (i / max(total_inc, 1)) * 80)
@@ -1743,7 +1735,7 @@ if is_admin:
 
                 if not df_new_gsm.empty:
                     st.success(f"🔎 Tìm thấy **{len(df_new_gsm)}** lệnh đang treo ở danh mục khác (chưa phân loại GSM):")
-                    cols_cand_show = ['Số lệnh sửa chữa', 'Trạng thái', 'Biển số', 'Tên khách hàng', 'Phân loại KH', 'Số tiền thanh toán cuối', 'Ghi chú']
+                    cols_cand_show = ['Số lệnh sửa chữa', 'Trạng thái', 'Biển số', 'Tên khách hàng', 'Phân loại KH', 'Số tiền thanh toán cuối', 'Yêu cầu khách hàng']
                     cols_cand_show = [c for c in cols_cand_show if c in df_new_gsm.columns]
                     st.dataframe(
                         df_new_gsm[cols_cand_show],
@@ -1751,7 +1743,7 @@ if is_admin:
                         hide_index=True,
                         column_config={
                             "Số tiền thanh toán cuối": st.column_config.NumberColumn("Tổng TT cuối", format="%,d đ"),
-                            "Ghi chú": st.column_config.TextColumn("Ghi chú (Yêu cầu KH)", width="large")
+                            "Yêu cầu khách hàng": st.column_config.TextColumn("Ghi chú (Yêu cầu KH)", width="large")
                         }
                     )
 
@@ -1803,22 +1795,15 @@ if is_admin:
             elif "ĐÃ XUẤT HĐ" in loc_tinh_trang_gsm:
                 df_gsm_view = df_gsm_view[df_gsm_view['Tình trạng HĐ'] == "🟢 Đã XHĐ (Đã quyết toán)"]
 
-            cols_gsm_show = ['Số lệnh sửa chữa', 'Trạng thái', 'Biển số', 'Tên khách hàng', 'KH thanh toán', 'Số tiền thanh toán cuối', 'Số hóa đơn', 'Ngày xuất hóa đơn', 'Tình trạng HĐ', 'Ghi chú']
+            cols_gsm_show = ['Số lệnh sửa chữa', 'Trạng thái', 'Biển số', 'Tên khách hàng', 'KH thanh toán', 'Số tiền thanh toán cuối', 'Số hóa đơn', 'Ngày xuất hóa đơn', 'Tình trạng HĐ', 'Yêu cầu khách hàng']
             cols_gsm_show = [c for c in cols_gsm_show if c in df_gsm_view.columns]
-            
-            # Ở bảng xem trước khi dán tay mã WO GSM:
-cols_cand_show = ['Số lệnh sửa chữa', 'Trạng thái', 'Biển số', 'Tên khách hàng', 'Phân loại KH', 'Số tiền thanh toán cuối', 'Yêu cầu khách hàng']
 
-# Ở bảng danh sách Công nợ GSM bên dưới:
-cols_gsm_show = ['Số lệnh sửa chữa', 'Trạng thái', 'Biển số', 'Tên khách hàng', 'KH thanh toán', 'Số tiền thanh toán cuối', 'Số hóa đơn', 'Ngày xuất hóa đơn', 'Tình trạng HĐ', 'Yêu cầu khách hàng']
-cols_gsm_show = [c for c in cols_gsm_show if c in df_gsm_view.columns]
-
-cfg_gsm = {
-    "KH thanh toán": st.column_config.NumberColumn("KH thanh toán", format="%,d đ"),
-    "Số tiền thanh toán cuối": st.column_config.NumberColumn("Tổng TT cuối", format="%,d đ"),
-    "Yêu cầu khách hàng": st.column_config.TextColumn("Ghi chú (Yêu cầu KH)", width="large")
-}
-st.dataframe(df_gsm_view[cols_gsm_show], use_container_width=True, hide_index=True, column_config=cfg_gsm)
+            cfg_gsm = {
+                "KH thanh toán": st.column_config.NumberColumn("KH thanh toán", format="%,d đ"),
+                "Số tiền thanh toán cuối": st.column_config.NumberColumn("Tổng TT cuối", format="%,d đ"),
+                "Yêu cầu khách hàng": st.column_config.TextColumn("Ghi chú (Yêu cầu KH)", width="large")
+            }
+            st.dataframe(df_gsm_view[cols_gsm_show], use_container_width=True, hide_index=True, column_config=cfg_gsm)
         else:
             st.warning("⚠️ Chưa tìm thấy mã WO GSM nào. Hãy kiểm tra sheet `GSM_List` trên Google Sheets của bạn.")
 
