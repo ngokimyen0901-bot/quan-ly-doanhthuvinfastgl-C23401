@@ -1812,8 +1812,17 @@ if df_bh_active is not None and not df_bh_active.empty:
                 col_b_ct_mavt: 'count',
                 'Tien_WCS': lambda x: sum(clean_num_bh(v) for v in x),
                 'Tien_DXBH': 'sum',
-                'Số HĐ': 'first',
-                'Ngày HĐ': 'first'
+                'Số HĐ': lambda x: next(
+                    (
+                        str(v).strip()[:-2] if str(v).strip().endswith('.0') and str(v).strip()[:-2].isdigit() else str(v).strip()
+                        for v in x if pd.notna(v) and str(v).strip().lower() not in ['', 'nan', 'none', 'nat']
+                    ),
+                    ''
+                ),
+                'Ngày HĐ': lambda x: next(
+                    (str(v).strip() for v in x if pd.notna(v) and str(v).strip().lower() not in ['', 'nan', 'none', 'nat']),
+                    ''
+                ),
             })
 
             df_b_inv_summary['Tiền Quyết Toán'] = df_b_inv_summary.apply(
