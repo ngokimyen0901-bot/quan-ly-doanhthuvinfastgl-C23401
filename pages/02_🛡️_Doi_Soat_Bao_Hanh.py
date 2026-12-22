@@ -1788,8 +1788,14 @@ if df_bh_active is not None and not df_bh_active.empty:
             df_b_inv_summary = df_b_inv_target.groupby(['lsc_norm', col_b_ct_lsc], as_index=False).agg({
                 'Biển số': 'first',
                 'Cố vấn dịch vụ': 'first',
-                'WCS Số Kỳ Cụ Thể': lambda x: chuan_hoa_ky_thang(x.iloc[0]) if len(x) > 0 else '',
-                'Ngày Kỳ Phê Duyệt': 'first',
+                'WCS Số Kỳ Cụ Thể': lambda x: " | ".join(sorted(set(
+                    chuan_hoa_ky_thang(v) for v in x
+                    if pd.notna(v) and str(v).strip() not in ['', 'nan', 'None', 'Chưa duyệt']
+                ))) or 'Chưa duyệt',
+                'Ngày Kỳ Phê Duyệt': lambda x: " | ".join(sorted(set(
+                    str(v).strip() for v in x
+                    if pd.notna(v) and str(v).strip() not in ['', 'nan', 'None']
+                ))),
                 col_b_ct_mavt: 'count',
                 'Tien_WCS': lambda x: sum(clean_num_bh(v) for v in x),
                 'Tien_DXBH': 'sum',
