@@ -9,14 +9,239 @@ from streamlit_gsheets import GSheetsConnection
 st.set_page_config(
     page_title="Kiểm Soát Quyết Toán Bảo Hành (VinFast)",
     page_icon="🛡️",
-    layout="wide"
+    layout="wide",
+    initial_sidebar_state="expanded"
 )
 
-st.title("🛡️ Kiểm Soát Đề Xuất Bảo Hành & Quyết Toán VinFast")
-st.caption("☁️ Kết nối trực tiếp Google Sheets: **VinFast_Master_Database**.")
+# ==============================================================================
+# CUSTOM CSS - ENTERPRISE SAAS DESIGN SYSTEM
+# ==============================================================================
+st.markdown("""
+<style>
+    /* Nền tổng thể dịu mắt */
+    [data-testid="stAppViewContainer"] {
+        background-color: #F8FAFC;
+    }
+    [data-testid="stHeader"] {
+        background-color: rgba(248, 250, 252, 0.85);
+        backdrop-filter: blur(8px);
+    }
+    [data-testid="stSidebar"] {
+        background-color: #FFFFFF;
+        border-right: 1px solid #E2E8F0;
+    }
+    .block-container {
+        padding-top: 1.5rem !important;
+        padding-bottom: 2.5rem !important;
+        max-width: 1440px;
+    }
+
+    /* Hero Header */
+    .hero-card {
+        background: linear-gradient(135deg, #0F172A 0%, #1E3A8A 100%);
+        border-radius: 14px;
+        padding: 20px 26px;
+        color: #FFFFFF;
+        margin-bottom: 18px;
+        box-shadow: 0 4px 14px rgba(15, 23, 42, 0.08);
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 12px;
+    }
+    .hero-title {
+        font-size: 1.45rem;
+        font-weight: 700;
+        margin: 0;
+        letter-spacing: -0.02em;
+        color: #FFFFFF;
+    }
+    .hero-sub {
+        font-size: 0.88rem;
+        color: #CBD5E1;
+        margin-top: 4px;
+    }
+    .hero-badge {
+        background: rgba(255, 255, 255, 0.12);
+        border: 1px solid rgba(255, 255, 255, 0.22);
+        padding: 6px 14px;
+        border-radius: 999px;
+        font-size: 0.8rem;
+        font-weight: 600;
+        color: #E2E8F0;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+    }
+    .dot-online {
+        width: 8px;
+        height: 8px;
+        background-color: #34D399;
+        border-radius: 50%;
+        display: inline-block;
+        box-shadow: 0 0 0 3px rgba(52, 211, 153, 0.25);
+    }
+
+    /* Filter Container */
+    .filter-title {
+        font-size: 0.78rem;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        color: #64748B;
+        margin-bottom: 8px;
+    }
+
+    /* Sửa màu tag Multiselect khỏi màu đỏ mặc định */
+    [data-baseweb="tag"] {
+        background-color: #EFF6FF !important;
+        border: 1px solid #BFDBFE !important;
+        color: #1E3A8A !important;
+        border-radius: 6px !important;
+        font-weight: 500 !important;
+    }
+    [data-baseweb="tag"] span[role="presentation"] svg {
+        fill: #3B82F6 !important;
+    }
+
+    /* KPI Cards */
+    .kpi-card {
+        background: #FFFFFF;
+        border: 1px solid #E2E8F0;
+        border-radius: 12px;
+        padding: 16px 18px;
+        box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+        transition: transform 0.15s ease, box-shadow 0.15s ease;
+        position: relative;
+        overflow: hidden;
+        height: 100%;
+    }
+    .kpi-card:hover {
+        transform: translateY(-2px);
+        box-shadow: 0 6px 16px rgba(15, 23, 42, 0.07);
+    }
+    .kpi-accent {
+        position: absolute;
+        top: 0; left: 0; right: 0;
+        height: 3.5px;
+    }
+    .kpi-top {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        margin-bottom: 8px;
+    }
+    .kpi-label {
+        font-size: 0.82rem;
+        font-weight: 600;
+        color: #475569;
+    }
+    .kpi-pill {
+        font-size: 0.72rem;
+        font-weight: 600;
+        padding: 2px 8px;
+        border-radius: 999px;
+    }
+    .kpi-value {
+        font-size: 1.75rem;
+        font-weight: 800;
+        color: #0F172A;
+        line-height: 1.2;
+        letter-spacing: -0.02em;
+    }
+    .kpi-money {
+        font-size: 0.84rem;
+        font-weight: 600;
+        color: #334155;
+        margin-top: 6px;
+        padding-top: 6px;
+        border-top: 1px dashed #E2E8F0;
+        display: flex;
+        justify-content: space-between;
+    }
+
+    /* Progress Bar Quyết toán */
+    .progress-box {
+        background: #FFFFFF;
+        border: 1px solid #E2E8F0;
+        border-radius: 10px;
+        padding: 12px 16px;
+        margin-top: 12px;
+        margin-bottom: 16px;
+    }
+    .progress-header {
+        display: flex;
+        justify-content: space-between;
+        font-size: 0.8rem;
+        font-weight: 600;
+        color: #334155;
+        margin-bottom: 8px;
+        flex-wrap: wrap;
+        gap: 8px;
+    }
+    .progress-track {
+        width: 100%;
+        height: 10px;
+        background: #F1F5F9;
+        border-radius: 999px;
+        overflow: hidden;
+        display: flex;
+    }
+
+    /* Tabs hiện đại */
+    .stTabs [data-baseweb="tab-list"] {
+        gap: 6px;
+        background-color: #FFFFFF;
+        padding: 6px 8px;
+        border-radius: 10px;
+        border: 1px solid #E2E8F0;
+        margin-bottom: 12px;
+    }
+    .stTabs [data-baseweb="tab"] {
+        height: 38px;
+        border-radius: 8px;
+        padding: 0 14px;
+        font-size: 0.86rem;
+        font-weight: 600;
+        color: #475569;
+        background-color: transparent;
+        border: none;
+    }
+    .stTabs [data-baseweb="tab"]:hover {
+        background-color: #F1F5F9;
+        color: #0F172A;
+    }
+    .stTabs [aria-selected="true"] {
+        background-color: #EFF6FF !important;
+        color: #1D4ED8 !important;
+    }
+    .stTabs [data-baseweb="tab-highlight"] {
+        display: none;
+    }
+
+    /* Tinh chỉnh bảng Dataframe */
+    [data-testid="stDataFrame"] {
+        border: 1px solid #E2E8F0;
+        border-radius: 10px;
+        overflow: hidden;
+        background: #FFFFFF;
+    }
+
+    /* Sidebar uploader gọn hơn */
+    [data-testid="stSidebar"] [data-testid="stFileUploader"] section {
+        padding: 8px 10px;
+        background-color: #F8FAFC;
+        border: 1px dashed #CBD5E1;
+    }
+</style>
+""", unsafe_allow_html=True)
 
 conn = st.connection("gsheets", type=GSheetsConnection)
 
+# ==============================================================================
+# CÁC HÀM XỬ LÝ DỮ LIỆU (GIỮ NGUYÊN 100% LOGIC NGHIỆP VỤ)
+# ==============================================================================
 def doc_file_linh_hoat(file_obj):
     """Tự động nhận diện bảng mã (UTF-8, UTF-16, CP1252, Latin1) hoặc định dạng Excel"""
     if file_obj is None:
@@ -64,6 +289,33 @@ def clean_num_bh(val):
         return float(s)
     except Exception:
         return 0.0
+
+def format_sl_gio(val):
+    """Format sạch SL / Giờ: bỏ .000000 và bỏ None"""
+    if pd.isna(val) or val is None or str(val).strip() == "":
+        return ""
+    try:
+        num = float(val)
+        if num.is_integer():
+            return f"{int(num)}"
+        return f"{num:.2f}".rstrip('0').rstrip('.')
+    except Exception:
+        return str(val)
+
+def format_vnd(val):
+    try:
+        return f"{int(round(float(val))):,} đ"
+    except Exception:
+        return "0 đ"
+
+def to_excel_download(df_in):
+    output = io.BytesIO()
+    try:
+        with pd.ExcelWriter(output, engine='openpyxl') as writer:
+            df_in.to_excel(writer, index=False, sheet_name='DuLieu')
+        return output.getvalue(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", ".xlsx"
+    except Exception:
+        return df_in.to_csv(index=False).encode('utf-8-sig'), "text/csv", ".csv"
 
 def kiem_tra_sau_29082026_bh(lsc_str, ngay_str=""):
     m = re.search(r'WO-(\d{6})-', str(lsc_str).upper())
@@ -128,11 +380,6 @@ def xoa_sach_emoji(val):
     return re.sub(r'[🔴🔵🟢⚪⏳⌛🚨💡🛠️🧾📋🔄🔎📌🚗🚕❌⚠️✅🔻]', '', s).strip()
 
 def gop_cong_don_chi_tiet_bh(df_cu, df_moi, col_lsc, col_mavt, col_dx=""):
-    """Gộp cộng dồn dữ liệu mới vào kho ChiTiet_BaoHanh cũ:
-    - Giữ lại 100% lịch sử các tháng cũ không có trong file mới.
-    - Cập nhật trạng thái/tiền mới cho các dòng trùng khóa (LSC + Mã VT + Số ĐXBH).
-    - Bảo toàn Số HĐ, Ngày HĐ và nhãn BỎ QUA đã lưu tay trước đó.
-    """
     if df_cu is None or df_cu.empty:
         return df_moi.copy()
     if df_moi is None or df_moi.empty:
@@ -183,9 +430,6 @@ def gop_cong_don_chi_tiet_bh(df_cu, df_moi, col_lsc, col_mavt, col_dx=""):
     return df_gop[all_cols]
 
 def luu_gsheet_bao_hanh_an_toan(df_target, cong_don=False, col_lsc='Lệnh sửa chữa', col_mavt='Mã sản phẩm', col_dx=''):
-    """Chuẩn hóa kiểu dữ liệu và lưu lên ChiTiet_BaoHanh.
-    Nếu cong_don=True: đọc dữ liệu cũ từ Google Sheets và gộp cộng dồn trước khi ghi.
-    """
     df_save = df_target.copy()
     if cong_don:
         try:
@@ -206,24 +450,31 @@ def luu_gsheet_bao_hanh_an_toan(df_target, cong_don=False, col_lsc='Lệnh sửa
 
 def to_mau_trang_thai(val):
     s = str(val).lower()
-    if ('trả về' in s or 'chưa upload' in s or 'chưa đề xuất' in s) and not any(k in s for k in ['bỏ qua', 'không duyệt', 'từ chối', 'không claim']):
-        return 'background-color: #ffebee; color: #c62828; font-weight: bold;'
-    elif any(k in s for k in ['chờ', 'hậu kiểm', 'chờ duyệt']) and not any(k in s for k in ['bỏ qua', 'không duyệt', 'từ chối', 'không claim']):
-        return 'background-color: #e3f2fd; color: #1565c0; font-weight: bold;'
+    if any(k in s for k in ['bỏ qua', 'không duyệt', 'từ chối', 'không claim']):
+        return 'background-color: #F1F5F9; color: #475569; font-weight: 600;'
+    if any(k in s for k in ['trả về', 'chưa upload', 'chưa đề xuất', 'chưa tạo đề xuất']):
+        return 'background-color: #FEE2E2; color: #B91C1C; font-weight: 700;'
+    if any(k in s for k in ['chờ', 'hậu kiểm']):
+        return 'background-color: #DBEAFE; color: #1D4ED8; font-weight: 600;'
+    if any(k in s for k in ['đã duyệt', 'duyệt cổng']):
+        return 'background-color: #DCFCE7; color: #15803D; font-weight: 700;'
     return ''
 
 def style_bac_thang(row):
-    """Tô màu bậc thang: Dòng lệnh chính tô vàng nổi bật, dòng con giữ màu nhẹ"""
-    cap = row.get('Cấp', '')
-    if cap == 'CHA':
-        return ['background-color: #fff9c4; font-weight: bold;' for _ in row]
-    else:
-        return ['color: #555555;' for _ in row]
+    """Tô màu bậc thang: Dòng lệnh tổng tô vàng hổ phách dịu, dòng con giữ màu sạch & tô trạng thái"""
+    if str(row.get('Phân loại', '')) == 'Lệnh tổng':
+        return ['background-color: #FEF3C7; color: #0F172A; font-weight: 700;' for _ in row]
+    styles = ['background-color: #FFFFFF; color: #475569;' for _ in row]
+    if 'Trạng thái' in row.index:
+        idx_tt = list(row.index).index('Trạng thái')
+        st_css = to_mau_trang_thai(row['Trạng thái'])
+        if st_css:
+            styles[idx_tt] = st_css
+    return styles
 
 if "ds_bo_qua" not in st.session_state:
     st.session_state.ds_bo_qua = set()
 
-# ĐỌC MASTERDATA LÀM DỮ LIỆU ĐỒNG BỘ CHÉO (BAO GỒM CẢ TRẠNG THÁI DUYỆT & MÃ WCS)
 @st.cache_data(ttl=15)
 def lay_du_lieu_master_data():
     try:
@@ -259,7 +510,6 @@ if not df_master_ref.empty and 'lsc_norm' in df_master_ref.columns:
         }
 
 def ap_dung_dong_bo_tu_master(df_target):
-    """Đồng bộ trạng thái Đã duyệt, Ngày duyệt, Bảng kê (WCS) và Kỳ phê duyệt từ MasterData sang bảng đối soát"""
     if df_target is None or df_target.empty or not master_bh_lookup:
         return df_target
 
@@ -304,18 +554,46 @@ def ap_dung_dong_bo_tu_master(df_target):
 
     return df_out
 
+# ==============================================================================
+# HERO HEADER
+# ==============================================================================
+st.markdown(f"""
+<div class="hero-card">
+    <div>
+        <div class="hero-title">🛡️ Kiểm Soát Đề Xuất Bảo Hành & Quyết Toán VinFast</div>
+        <div class="hero-sub">Đối soát DMS ↔ Cổng Đề Xuất Bảo Hành ↔ Bảng Kê WCS (Chu kỳ 23 – 22)</div>
+    </div>
+    <div style="display:flex; gap:8px; flex-wrap:wrap;">
+        <span class="hero-badge"><span class="dot-online"></span> Google Sheets: VinFast_Master_Database</span>
+        <span class="hero-badge">MasterData: {len(df_master_ref):,} dòng</span>
+    </div>
+</div>
+""", unsafe_allow_html=True)
+
+# ==============================================================================
+# SIDEBAR: NẠP DỮ LIỆU ĐỐI SOÁT (GIẢI PHÓNG KHÔNG GIAN MÀN HÌNH CHÍNH)
+# ==============================================================================
+with st.sidebar:
+    st.markdown("### 📥 Nạp Tệp Đối Soát")
+    st.caption("Chỉ cần nạp **2 tệp cốt lõi (số 2 & 3)** để chạy đối soát và tự động cộng dồn lên `ChiTiet_BaoHanh`.")
+
+    up_bh_ct = st.file_uploader("2. Chi Tiết Lệnh DMS *(Bắt buộc)*", type=['csv', 'xlsx', 'xls'], key="bh_up_ct")
+    up_bh_dx = st.file_uploader("3. Cổng Đề Xuất BH *(Bắt buộc)*", type=['csv', 'xlsx', 'xls'], key="bh_up_dx")
+    
+    with st.expander("➕ Tệp tùy chọn (Database Tổng / WCS)", expanded=False):
+        up_bh_db = st.file_uploader("1. Database Tổng (mặc định lấy MasterData)", type=['csv', 'xlsx', 'xls'], key="bh_up_db")
+        up_bh_wcs = st.file_uploader("4. Bảng Kê Nhà Máy Duyệt (WCS)", type=['xlsx', 'xls', 'csv'], key="bh_up_wcs")
+
+    st.divider()
+    if st.button("🔄 Làm mới dữ liệu từ Google Sheets", use_container_width=True):
+        st.cache_data.clear()
+        st.rerun()
+
+# ==============================================================================
+# XỬ LÝ & ĐỌC DỮ LIỆU
+# ==============================================================================
 df_bh_active = None
 is_bh_from_gsheets = False
-
-with st.expander("📥 Nạp Tệp Dữ Liệu Đối Soát (Chỉ cần nạp 2 tệp số 2 & 3 là chạy mượt mà)", expanded=False):
-    st.info("💡 **Gợi ý:** Chỉ cần nạp **2 tệp cốt lõi (Chi tiết lệnh + Cổng ĐXBH)** là hệ thống tự chạy đối soát, **cộng dồn giữ lại lịch sử cũ** trên `ChiTiet_BaoHanh` và kế thừa mã WCS / Kỳ duyệt từ MasterData.")
-    c_up1, c_up2 = st.columns(2)
-    with c_up1:
-        up_bh_db = st.file_uploader("1. Database Tổng (Tùy chọn - nếu không có sẽ tự lấy từ MasterData):", type=['csv', 'xlsx', 'xls'], key="bh_up_db")
-        up_bh_ct = st.file_uploader("2. Chi Tiết Lệnh DMS (Bắt buộc - chitietlenh.csv):", type=['csv', 'xlsx', 'xls'], key="bh_up_ct")
-    with c_up2:
-        up_bh_dx = st.file_uploader("3. Cổng Đề Xuất BH (Bắt buộc - dexuatbaohanh.csv):", type=['csv', 'xlsx', 'xls'], key="bh_up_dx")
-        up_bh_wcs = st.file_uploader("4. Bảng Kê Nhà Máy Duyệt (Tùy chọn khi có WCS):", type=['xlsx', 'xls', 'csv'], key="bh_up_wcs")
 
 if up_bh_ct and up_bh_dx:
     try:
@@ -518,7 +796,6 @@ if up_bh_ct and up_bh_dx:
         df_b_merged = ap_dung_dong_bo_tu_master(df_b_merged)
         df_bh_active = df_b_merged.copy()
 
-        # Hash chính xác hơn dựa trên tên + kích thước từng file
         hash_str = (
             f"{up_bh_ct.name}_{up_bh_ct.size}_"
             f"{up_bh_dx.name}_{up_bh_dx.size}_"
@@ -561,7 +838,7 @@ if up_bh_ct and up_bh_dx:
 
 elif df_bh_active is None:
     try:
-        with st.spinner("🔄 Đang tải từ sheet ChiTiet_BaoHanh..."):
+        with st.spinner("🔄 Đang đồng bộ dữ liệu từ ChiTiet_BaoHanh..."):
             df_bh_from_gsheet = conn.read(worksheet="ChiTiet_BaoHanh", ttl=0)
             if df_bh_from_gsheet is not None and not df_bh_from_gsheet.empty:
                 df_bh_active = df_bh_from_gsheet.copy()
@@ -624,11 +901,21 @@ elif df_bh_active is None:
     except Exception:
         pass
 
-# ----------------- KHU VỰC BỘ LỌC THÔNG MINH GỌN GÀNG -----------------
+# Hiển thị trạng thái nguồn dữ liệu ở Sidebar
+with st.sidebar:
+    if df_bh_active is not None and not df_bh_active.empty:
+        nguon_txt = "File mới tải lên" if not is_bh_from_gsheets else "Google Sheets (ChiTiet_BaoHanh)"
+        st.success(f"📊 **Đang hoạt động:** {nguon_txt}\n\n• {df_bh_active['lsc_norm'].nunique():,} RO | {len(df_bh_active):,} hạng mục")
+
+# ==============================================================================
+# NỘI DUNG CHÍNH
+# ==============================================================================
 if df_bh_active is not None and not df_bh_active.empty:
     df_bh_m = df_bh_active.copy()
 
-    fl_b1, fl_b2, fl_b3 = st.columns([2.5, 3.5, 4.0])
+    # ---------------- BỘ LỌC + TÌM KIẾM NHANH ----------------
+    st.markdown('<div class="filter-title">🎛️ Bộ Lọc & Tìm Kiếm Nhanh</div>', unsafe_allow_html=True)
+    fl_b1, fl_b2, fl_b3, fl_b4 = st.columns([2.0, 2.5, 3.2, 2.3])
     with fl_b1:
         list_b_tt = ["Tất cả trạng thái"] + sorted(list(df_bh_m['Trạng thái DMS'].dropna().unique()))
         sel_b_tt = st.selectbox("1. Trạng Thái LSC:", list_b_tt, index=list_b_tt.index("Đã đóng") if "Đã đóng" in list_b_tt else 0)
@@ -651,6 +938,9 @@ if df_bh_active is not None and not df_bh_active.empty:
     with fl_b3:
         all_nhan_opts = list(df_bh_m['Nhãn Trạng Thái'].dropna().unique())
         loc_b_nhan = st.multiselect("3. Trạng Thái Duyệt:", all_nhan_opts, default=all_nhan_opts)
+
+    with fl_b4:
+        search_kw = st.text_input("4. Tìm nhanh (Biển số / LSC / CVDV):", placeholder="VD: 81A01941, Hoà, 260912...")
 
     df_b_filtered = df_bh_m.copy()
     if sel_b_tt != "Tất cả trạng thái":
@@ -679,6 +969,19 @@ if df_bh_active is not None and not df_bh_active.empty:
     if loc_b_nhan:
         df_b_filtered = df_b_filtered[df_b_filtered['Nhãn Trạng Thái'].isin(loc_b_nhan)]
 
+    if search_kw.strip():
+        kw = search_kw.strip().lower()
+        mask_kw = (
+            df_b_filtered[col_b_ct_lsc].astype(str).str.lower().str.contains(kw, na=False) |
+            df_b_filtered['Biển số'].astype(str).str.lower().str.contains(kw, na=False) |
+            df_b_filtered['Cố vấn dịch vụ'].astype(str).str.lower().str.contains(kw, na=False) |
+            df_b_filtered[col_b_ct_mavt].astype(str).str.lower().str.contains(kw, na=False) |
+            df_b_filtered[col_b_mota].astype(str).str.lower().str.contains(kw, na=False)
+        )
+        matched_lscs = df_b_filtered[mask_kw]['lsc_norm'].unique()
+        df_b_filtered = df_b_filtered[df_b_filtered['lsc_norm'].isin(matched_lscs)]
+
+    # ---------------- HÀM PHÂN LOẠI TRẠNG THÁI ----------------
     def is_loi_can_sua_gap(val):
         s = str(val).lower()
         if any(k in s for k in ['không duyệt', 'từ chối', 'bỏ qua', 'không claim']):
@@ -699,21 +1002,114 @@ if df_bh_active is not None and not df_bh_active.empty:
         s = str(val).lower()
         return 'đã duyệt' in s or 'duyệt cổng' in s
 
+    # ---------------- TÍNH TOÁN KPI + TỔNG TIỀN ----------------
+    df_mask_do = df_b_filtered[df_b_filtered['Nhãn Trạng Thái'].apply(lambda x: is_loi_can_sua_gap(x) or is_chua_up(x))]
+    df_mask_cho = df_b_filtered[df_b_filtered['Nhãn Trạng Thái'].str.contains('chờ|hậu kiểm', case=False, na=False)]
+    df_mask_ok = df_b_filtered[df_b_filtered['Nhãn Trạng Thái'].apply(is_da_duyet)]
+
     cnt_b_ro_total = df_b_filtered['lsc_norm'].nunique()
-    cnt_b_do = df_b_filtered[df_b_filtered['Nhãn Trạng Thái'].apply(lambda x: is_loi_can_sua_gap(x) or is_chua_up(x))]['lsc_norm'].nunique()
-    cnt_b_cho = df_b_filtered[df_b_filtered['Nhãn Trạng Thái'].str.contains('chờ|hậu kiểm', case=False, na=False)]['lsc_norm'].nunique()
-    cnt_b_ok = df_b_filtered[df_b_filtered['Nhãn Trạng Thái'].apply(is_da_duyet)]['lsc_norm'].nunique()
+    cnt_b_do = df_mask_do['lsc_norm'].nunique()
+    cnt_b_cho = df_mask_cho['lsc_norm'].nunique()
+    cnt_b_ok = df_mask_ok['lsc_norm'].nunique()
 
+    tien_total = df_b_filtered['Tiền xưởng (DMS)'].apply(clean_num_bh).sum()
+    tien_do = df_mask_do['Tiền xưởng (DMS)'].apply(clean_num_bh).sum()
+    tien_cho = df_mask_cho['Tien_DXBH'].apply(clean_num_bh).sum()
+    if tien_cho == 0:
+        tien_cho = df_mask_cho['Tiền xưởng (DMS)'].apply(clean_num_bh).sum()
+    tien_ok = df_mask_ok.apply(
+        lambda r: clean_num_bh(r.get('Tien_WCS', 0)) if clean_num_bh(r.get('Tien_WCS', 0)) > 0 else (
+            clean_num_bh(r.get('Tien_DXBH', 0)) if clean_num_bh(r.get('Tien_DXBH', 0)) > 0 else clean_num_bh(r.get('Tiền xưởng (DMS)', 0))
+        ), axis=1
+    ).sum() if not df_mask_ok.empty else 0.0
+
+    # Render 4 SaaS KPI Cards
     kb1, kb2, kb3, kb4 = st.columns(4)
-    kb1.metric("📌 Tổng RO Bảo Hành", f"{cnt_b_ro_total} RO", f"{len(df_b_filtered)} mục")
-    kb2.metric("🔴 Trả Về / Chưa Upload", f"{cnt_b_do} RO", delta=f"{cnt_b_do} ca cần sửa" if cnt_b_do > 0 else "0", delta_color="inverse")
-    kb3.metric("🔵 Đang Chờ Phê Duyệt", f"{cnt_b_cho} RO", delta="Cấp 1/2/3", delta_color="off")
-    kb4.metric("🟢 Đã Duyệt Quyết Toán", f"{cnt_b_ok} RO")
+    with kb1:
+        st.markdown(f"""
+        <div class="kpi-card">
+            <div class="kpi-accent" style="background:#3B82F6;"></div>
+            <div class="kpi-top">
+                <span class="kpi-label">📌 Tổng RO Bảo Hành</span>
+                <span class="kpi-pill" style="background:#EFF6FF; color:#1D4ED8;">{len(df_b_filtered):,} mục</span>
+            </div>
+            <div class="kpi-value">{cnt_b_ro_total:,} RO</div>
+            <div class="kpi-money"><span>Giá trị DMS:</span><span>{format_vnd(tien_total)}</span></div>
+        </div>
+        """, unsafe_allow_html=True)
 
+    with kb2:
+        st.markdown(f"""
+        <div class="kpi-card">
+            <div class="kpi-accent" style="background:#EF4444;"></div>
+            <div class="kpi-top">
+                <span class="kpi-label">🔴 Trả Về / Chưa Upload</span>
+                <span class="kpi-pill" style="background:#FEE2E2; color:#B91C1C;">Cần xử lý</span>
+            </div>
+            <div class="kpi-value" style="color:#B91C1C;">{cnt_b_do:,} RO</div>
+            <div class="kpi-money"><span>Tiền chưa claim:</span><span style="color:#B91C1C;">{format_vnd(tien_do)}</span></div>
+        </div>
+        """, unsafe_allow_html=True)
+
+    with kb3:
+        st.markdown(f"""
+        <div class="kpi-card">
+            <div class="kpi-accent" style="background:#0EA5E9;"></div>
+            <div class="kpi-top">
+                <span class="kpi-label">🔵 Đang Chờ Phê Duyệt</span>
+                <span class="kpi-pill" style="background:#E0F2FE; color:#0369A1;">Cấp 1/2/3</span>
+            </div>
+            <div class="kpi-value" style="color:#0369A1;">{cnt_b_cho:,} RO</div>
+            <div class="kpi-money"><span>Giá trị chờ:</span><span>{format_vnd(tien_cho)}</span></div>
+        </div>
+        """, unsafe_allow_html=True)
+
+    with kb4:
+        pct_ok = (cnt_b_ok / cnt_b_ro_total * 100) if cnt_b_ro_total > 0 else 0
+        st.markdown(f"""
+        <div class="kpi-card">
+            <div class="kpi-accent" style="background:#10B981;"></div>
+            <div class="kpi-top">
+                <span class="kpi-label">🟢 Đã Duyệt Quyết Toán</span>
+                <span class="kpi-pill" style="background:#DCFCE7; color:#15803D;">{pct_ok:.1f}% RO</span>
+            </div>
+            <div class="kpi-value" style="color:#15803D;">{cnt_b_ok:,} RO</div>
+            <div class="kpi-money"><span>Giá trị duyệt:</span><span style="color:#15803D;">{format_vnd(tien_ok)}</span></div>
+        </div>
+        """, unsafe_allow_html=True)
+
+    # Thanh tiến độ tỷ lệ quyết toán
+    tong_ro_bar = max(cnt_b_ro_total, 1)
+    w_ok = round(cnt_b_ok / tong_ro_bar * 100, 1)
+    w_cho = round(cnt_b_cho / tong_ro_bar * 100, 1)
+    w_do = round(cnt_b_do / tong_ro_bar * 100, 1)
+    w_other = max(0.0, round(100 - w_ok - w_cho - w_do, 1))
+
+    st.markdown(f"""
+    <div class="progress-box">
+        <div class="progress-header">
+            <span>📈 Tiến Độ Hoàn Thiện Hồ Sơ Bảo Hành</span>
+            <span>
+                <span style="color:#15803D;">● Đã duyệt: {w_ok}%</span> &nbsp;|&nbsp;
+                <span style="color:#0369A1;">● Chờ duyệt: {w_cho}%</span> &nbsp;|&nbsp;
+                <span style="color:#B91C1C;">● Cần sửa / Chưa upload: {w_do}%</span> &nbsp;|&nbsp;
+                <span style="color:#64748B;">● Khác / Bỏ qua: {w_other}%</span>
+            </span>
+        </div>
+        <div class="progress-track">
+            <div style="width:{w_ok}%; background:#10B981;" title="Đã duyệt {w_ok}%"></div>
+            <div style="width:{w_cho}%; background:#0EA5E9;" title="Chờ duyệt {w_cho}%"></div>
+            <div style="width:{w_do}%; background:#EF4444;" title="Cần xử lý {w_do}%"></div>
+            <div style="width:{w_other}%; background:#CBD5E1;" title="Khác {w_other}%"></div>
+        </div>
+    </div>
+    """, unsafe_allow_html=True)
+
+    # ---------------- TABS CHỨC NĂNG ----------------
     t_tab_do, t_tab_xanh, t_b_ro, t_b_split, t_b_detail, t_b_ignore, t_b_inv = st.tabs([
-        "🔴 Bị Trả Về",
-        "🔵 Chưa Claim",
-        "📋 Tất Cả LSC",
+        f"🔴 Bị Trả Về ({df_b_filtered[df_b_filtered['Nhãn Trạng Thái'].apply(is_loi_can_sua_gap)]['lsc_norm'].nunique()})",
+        f"🔵 Chưa Claim ({df_b_filtered[df_b_filtered['Nhãn Trạng Thái'].apply(is_chua_up)]['lsc_norm'].nunique()})",
+        f"📋 Tất Cả LSC ({cnt_b_ro_total})",
         "🔄 Tách Đợt",
         "🔎 Chi Tiết Vật Tư",
         "⚪ Bỏ Qua",
@@ -725,16 +1121,22 @@ if df_bh_active is not None and not df_bh_active.empty:
             st.success(empty_msg)
             return
 
-        c_t1, c_t2 = st.columns([6, 4])
+        c_t1, c_t2, c_t3 = st.columns([5.5, 3.0, 1.5])
         with c_t1:
-            st.markdown("💡 *Bảng phân cấp chuẩn:* Dòng lệnh chính tô màu vàng, các dòng chi tiết phụ tùng/công việc thụt lề ngay bên dưới.")
+            st.caption("💡 **Bảng phân cấp chuẩn:** Dòng lệnh tổng tô vàng hổ phách, các dòng phụ tùng/công việc thụt lề bên dưới.")
         with c_t2:
-            show_detail = st.toggle("📂 Bung chi tiết công việc bậc thang (như Excel)", value=True, key=f"toggle_tree_{tab_key}")
+            show_detail = st.toggle("📂 Bung chi tiết bậc thang", value=True, key=f"toggle_tree_{tab_key}")
 
         if not show_detail:
             cols_parent_show = ['STT', col_b_ct_lsc, 'Biển số', 'Cố vấn dịch vụ', 'Số mục', 'Tiền xưởng (no VAT)', 'Lý do / Trạng thái']
             df_g_show = df_grouped.copy()
             df_g_show.insert(0, 'STT', range(1, len(df_g_show) + 1))
+            df_out_view = df_g_show[[c for c in cols_parent_show if c in df_g_show.columns]]
+
+            with c_t3:
+                bytes_dl, mime_dl, ext_dl = to_excel_download(df_out_view)
+                st.download_button("📥 Xuất File", data=bytes_dl, file_name=f"baohanh_{tab_key}{ext_dl}", mime=mime_dl, use_container_width=True, key=f"dl_simple_{tab_key}")
+
             cfg_simple = {
                 "STT": st.column_config.NumberColumn("STT", width="small"),
                 col_b_ct_lsc: st.column_config.TextColumn("Lệnh sửa chữa", width="medium"),
@@ -745,10 +1147,11 @@ if df_bh_active is not None and not df_bh_active.empty:
                 "Lý do / Trạng thái": st.column_config.TextColumn("Lý do / Trạng thái", width="large")
             }
             st.dataframe(
-                df_g_show[[c for c in cols_parent_show if c in df_g_show.columns]].style.map(to_mau_trang_thai, subset=['Lý do / Trạng thái']),
+                df_out_view.style.map(to_mau_trang_thai, subset=['Lý do / Trạng thái']),
                 use_container_width=True,
                 hide_index=True,
-                column_config=cfg_simple
+                column_config=cfg_simple,
+                height=520
             )
         else:
             rows_tree = []
@@ -757,13 +1160,12 @@ if df_bh_active is not None and not df_bh_active.empty:
                 lsc_val = r_p[col_b_ct_lsc]
                 rows_tree.append({
                     'STT': str(stt_p),
-                    'Cấp': 'CHA',
                     'Lệnh sửa chữa / Chi tiết': str(lsc_val),
                     'Biển số': r_p.get('Biển số', ''),
                     'Cố vấn dịch vụ': r_p.get('Cố vấn dịch vụ', ''),
                     'Mã / Tên công việc & Phụ tùng': f"[TỔNG CỘNG {r_p.get('Số mục', 1)} MỤC]",
                     'Phân loại': 'Lệnh tổng',
-                    'SL / Giờ': None,
+                    'SL / Giờ': "",
                     'Tiền xưởng (no VAT)': r_p.get('Tiền xưởng (no VAT)', 0),
                     'Trạng thái': r_p.get('Lý do / Trạng thái', '')
                 })
@@ -774,14 +1176,13 @@ if df_bh_active is not None and not df_bh_active.empty:
                     mavt_c = str(r_c.get(col_b_ct_mavt, '')).strip()
                     mota_c = str(r_c.get(col_b_mota, '')).strip()
                     loai_c = str(r_c.get(col_b_ct_loai, '')).strip()
-                    sl_c = r_c.get('SL_DMS', 1)
+                    sl_c = format_sl_gio(r_c.get('SL_DMS', 1))
                     tien_c = r_c.get('Tiền xưởng (DMS)', 0)
                     tt_c = r_c.get('Nhãn Trạng Thái', '')
 
                     rows_tree.append({
                         'STT': f"{stt_p}.{stt_c}",
-                        'Cấp': 'CON',
-                        'Lệnh sửa chữa / Chi tiết': f"    {mavt_c}",
+                        'Lệnh sửa chữa / Chi tiết': f"↳  {mavt_c}",
                         'Biển số': '',
                         'Cố vấn dịch vụ': '',
                         'Mã / Tên công việc & Phụ tùng': mota_c,
@@ -795,6 +1196,12 @@ if df_bh_active is not None and not df_bh_active.empty:
 
             df_tree_res = pd.DataFrame(rows_tree)
             cols_show_tree = ['STT', 'Lệnh sửa chữa / Chi tiết', 'Biển số', 'Cố vấn dịch vụ', 'Mã / Tên công việc & Phụ tùng', 'Phân loại', 'SL / Giờ', 'Tiền xưởng (no VAT)', 'Trạng thái']
+            df_tree_view = df_tree_res[cols_show_tree]
+
+            with c_t3:
+                bytes_dl, mime_dl, ext_dl = to_excel_download(df_tree_view)
+                st.download_button("📥 Xuất File", data=bytes_dl, file_name=f"baohanh_{tab_key}_chitiet{ext_dl}", mime=mime_dl, use_container_width=True, key=f"dl_tree_{tab_key}")
+
             cfg_tree = {
                 "STT": st.column_config.TextColumn("STT", width="small"),
                 "Lệnh sửa chữa / Chi tiết": st.column_config.TextColumn("Lệnh sửa chữa / Mã SP", width="medium"),
@@ -802,22 +1209,23 @@ if df_bh_active is not None and not df_bh_active.empty:
                 "Cố vấn dịch vụ": st.column_config.TextColumn("Cố vấn dịch vụ", width="medium"),
                 "Mã / Tên công việc & Phụ tùng": st.column_config.TextColumn("Mô tả công việc & Phụ tùng", width="large"),
                 "Phân loại": st.column_config.TextColumn("Loại", width="small"),
-                "SL / Giờ": st.column_config.NumberColumn("SL / Giờ", width="small"),
+                "SL / Giờ": st.column_config.TextColumn("SL / Giờ", width="small"),
                 "Tiền xưởng (no VAT)": st.column_config.NumberColumn(format="%,d đ", width="medium"),
                 "Trạng thái": st.column_config.TextColumn("Trạng thái", width="large")
             }
 
-            st_styled_tree = df_tree_res[cols_show_tree].style.apply(style_bac_thang, axis=1)
+            st_styled_tree = df_tree_view.style.apply(style_bac_thang, axis=1)
             st.dataframe(
                 st_styled_tree,
                 use_container_width=True,
                 hide_index=True,
-                column_config=cfg_tree
+                column_config=cfg_tree,
+                height=540
             )
 
     # TAB 1: BỊ TRẢ VỀ
     with t_tab_do:
-        st.subheader("🔴 Danh Sách Lệnh Bị Nhà Máy Trả Về (Bảng Phân Cấp Bậc Thang)")
+        st.markdown("#### 🔴 Danh Sách Lệnh Bị Nhà Máy Trả Về")
         df_do_only = df_b_filtered[df_b_filtered['Nhãn Trạng Thái'].apply(is_loi_can_sua_gap)].copy()
         if not df_do_only.empty:
             df_do_grouped = df_do_only.groupby(['lsc_norm', col_b_ct_lsc], as_index=False).agg({
@@ -841,7 +1249,7 @@ if df_bh_active is not None and not df_bh_active.empty:
 
     # TAB 2: CHƯA UPLOAD ĐỀ XUẤT
     with t_tab_xanh:
-        st.subheader("🔵 Danh Sách Xe Hoàn Thành Chưa Upload Đề Xuất (Bảng Phân Cấp Bậc Thang)")
+        st.markdown("#### 🔵 Danh Sách Xe Hoàn Thành Chưa Upload Đề Xuất")
         df_xanh_only = df_b_filtered[df_b_filtered['Nhãn Trạng Thái'].apply(is_chua_up)].copy()
         ro_co_muc_claim_roi = set(df_bh_m[df_bh_m['Nhãn Trạng Thái'].apply(lambda x: is_da_duyet(x) or ('chờ' in str(x).lower()))]['lsc_norm'])
         df_xanh_that_su = df_xanh_only[~df_xanh_only['lsc_norm'].isin(ro_co_muc_claim_roi)].copy()
@@ -881,7 +1289,6 @@ if df_bh_active is not None and not df_bh_active.empty:
     }
 
     with t_b_ro:
-        st.subheader(f"📋 Toàn Bộ Lệnh Bảo Hành ({sel_b_tt} | {sel_b_ky})")
         if not df_b_filtered.empty:
             df_b_ro_grouped = df_b_filtered.groupby(['lsc_norm', col_b_ct_lsc], as_index=False).agg({
                 'Biển số': 'first',
@@ -910,14 +1317,22 @@ if df_bh_active is not None and not df_bh_active.empty:
                 'Tiền WCS duyệt (no VAT)', 'Ngày duyệt lệnh', 'WCS Số Kỳ Cụ Thể', 'Nhãn Trạng Thái'
             ]
             df_display_ro = df_b_ro_grouped[[c for c in cols_b_show_ro if c in df_b_ro_grouped.columns]].copy()
+
+            c_ro1, c_ro2 = st.columns([8.5, 1.5])
+            with c_ro1:
+                st.markdown(f"#### 📋 Toàn Bộ Lệnh Bảo Hành ({sel_b_tt} | {sel_b_ky})")
+            with c_ro2:
+                bytes_ro, mime_ro, ext_ro = to_excel_download(df_display_ro)
+                st.download_button("📥 Xuất Excel", data=bytes_ro, file_name=f"tat_ca_lsc{ext_ro}", mime=mime_ro, use_container_width=True)
+
             st_styled_ro = df_display_ro.style.map(to_mau_trang_thai, subset=['Nhãn Trạng Thái'])
-            st.dataframe(st_styled_ro, use_container_width=True, hide_index=True, column_config=cfg_bang_chuan)
+            st.dataframe(st_styled_ro, use_container_width=True, hide_index=True, column_config=cfg_bang_chuan, height=540)
         else:
             st.info("Không có dữ liệu phù hợp với bộ lọc.")
 
     # TAB 4: DUYỆT TÁCH ĐỢT
     with t_b_split:
-        st.subheader("🔄 Theo Dõi Tiến Trình Duyệt Tách Đợt (Chờ Cấp 2 / Cấp 1)")
+        st.markdown("#### 🔄 Theo Dõi Tiến Trình Duyệt Tách Đợt (Chờ Cấp 2 / Cấp 1)")
         ro_b_split = df_bh_m.groupby(['lsc_norm', col_b_ct_lsc], as_index=False).agg({
             'Biển số': 'first',
             'Cố vấn dịch vụ': 'first',
@@ -963,14 +1378,24 @@ if df_bh_active is not None and not df_bh_active.empty:
 
     # TAB 5: CHI TIẾT TỪNG HẠNG MỤC
     with t_b_detail:
-        st.subheader("🔎 Chi Tiết Hạng Mục Linh Kiện / Giờ Công")
         if not df_b_filtered.empty:
             df_b_dt_show = df_b_filtered.copy()
+            df_b_dt_show['SL_DMS'] = df_b_dt_show['SL_DMS'].apply(format_sl_gio)
+            df_b_dt_show['SL_WCS'] = df_b_dt_show['SL_WCS'].apply(format_sl_gio)
             df_b_dt_show.insert(0, 'STT', range(1, len(df_b_dt_show) + 1))
             cols_b_dt_view = [
                 'STT', col_b_ct_lsc, 'Biển số', 'Cố vấn dịch vụ', col_b_ct_mavt, col_b_mota, col_b_ct_loai,
                 'SL_DMS', 'SL_WCS', 'Tiền xưởng (DMS)', 'Tien_WCS', 'Ngày_Duyệt_Format', 'WCS Số Kỳ Cụ Thể', 'Nhãn Trạng Thái'
             ]
+            df_dt_view = df_b_dt_show[[c for c in cols_b_dt_view if c in df_b_dt_show.columns]]
+
+            c_dt1, c_dt2 = st.columns([8.5, 1.5])
+            with c_dt1:
+                st.markdown("#### 🔎 Chi Tiết Hạng Mục Linh Kiện / Giờ Công")
+            with c_dt2:
+                bytes_dt, mime_dt, ext_dt = to_excel_download(df_dt_view)
+                st.download_button("📥 Xuất Excel", data=bytes_dt, file_name=f"chi_tiet_vat_tu{ext_dt}", mime=mime_dt, use_container_width=True)
+
             cfg_b_dt = {
                 "STT": st.column_config.NumberColumn("STT", width="small"),
                 col_b_ct_lsc: st.column_config.TextColumn("Lệnh sửa chữa", width="medium"),
@@ -978,32 +1403,31 @@ if df_bh_active is not None and not df_bh_active.empty:
                 "Cố vấn dịch vụ": st.column_config.TextColumn("Cố vấn dịch vụ", width="medium"),
                 col_b_ct_mavt: st.column_config.TextColumn("Mã sản phẩm", width="medium"),
                 col_b_mota: st.column_config.TextColumn("Mô tả sản phẩm", width="large"),
+                "SL_DMS": st.column_config.TextColumn("SL DMS", width="small"),
+                "SL_WCS": st.column_config.TextColumn("SL WCS", width="small"),
                 "Tiền xưởng (DMS)": st.column_config.NumberColumn(format="%,d đ", width="medium"),
                 "Tien_WCS": st.column_config.NumberColumn(format="%,d đ", width="medium"),
                 "WCS Số Kỳ Cụ Thể": st.column_config.TextColumn("Bảng Kê / Kỳ Duyệt", width="large"),
                 "Nhãn Trạng Thái": st.column_config.TextColumn("Trạng Thái Phê Duyệt", width="large")
             }
-            st_styled_dt = df_b_dt_show[[c for c in cols_b_dt_view if c in df_b_dt_show.columns]].style.map(to_mau_trang_thai, subset=['Nhãn Trạng Thái'])
-            st.dataframe(st_styled_dt, use_container_width=True, hide_index=True, column_config=cfg_b_dt)
+            st_styled_dt = df_dt_view.style.map(to_mau_trang_thai, subset=['Nhãn Trạng Thái'])
+            st.dataframe(st_styled_dt, use_container_width=True, hide_index=True, column_config=cfg_b_dt, height=540)
         else:
             st.info("Không có dữ liệu chi tiết.")
 
     # TAB 6: CHI TIẾT TỪNG DÒNG BỎ QUA
     with t_b_ignore:
-        st.subheader("⚪ Chi Tiết Các Hạng Mục Bỏ Qua & Hãng Không Duyệt (Xưởng Tự Chịu)")
-        
-        st.markdown("##### ⚡ Nhập nhanh Lệnh sửa chữa muốn gán nhãn BỎ QUA:")
+        st.markdown("#### ⚪ Chi Tiết Các Hạng Mục Bỏ Qua & Hãng Không Duyệt (Xưởng Tự Chịu)")
         c_in_ig, c_btn_ig = st.columns([7.5, 2.5])
         with c_in_ig:
             nhap_lsc_bo_qua = st.text_input(
-                "Nhập mã LSC (hoặc số đuôi lệnh):",
+                "⚡ Nhập nhanh mã LSC muốn gán nhãn BỎ QUA:",
                 placeholder="VD: C23401-WO-260909-0008 hoặc chỉ cần gõ 260909-0008",
                 key="input_nhanh_bo_qua"
             )
         with c_btn_ig:
-            st.write("")
-            st.write("")
-            if st.button("➕ Thêm vào danh sách Bỏ Qua", type="primary", use_container_width=True):
+            st.markdown("<div style='height:28px;'></div>", unsafe_allow_html=True)
+            if st.button("➕ Gán nhãn Bỏ Qua", type="primary", use_container_width=True):
                 if nhap_lsc_bo_qua.strip():
                     key_nhap = norm_lsc_key(nhap_lsc_bo_qua)
                     matched_norms = [norm for norm in df_bh_m['lsc_norm'].unique() if key_nhap in norm]
@@ -1011,7 +1435,6 @@ if df_bh_active is not None and not df_bh_active.empty:
                         for m_norm in matched_norms:
                             st.session_state.ds_bo_qua.add(m_norm)
                             df_bh_m.loc[df_bh_m['lsc_norm'] == m_norm, 'Nhãn Trạng Thái'] = 'BỎ QUA (Không theo dõi)'
-                        
                         try:
                             luu_gsheet_bao_hanh_an_toan(df_bh_m)
                             st.toast("✅ Đã lưu trạng thái Bỏ Qua lên Google Sheets!", icon="🚀")
@@ -1030,6 +1453,7 @@ if df_bh_active is not None and not df_bh_active.empty:
         ].copy()
 
         if not df_b_ignored.empty:
+            df_b_ignored['SL_DMS'] = df_b_ignored['SL_DMS'].apply(format_sl_gio)
             df_b_ignored.insert(0, 'STT', range(1, len(df_b_ignored) + 1))
             cols_ig_view = [
                 'STT', col_b_ct_lsc, 'Biển số', 'Cố vấn dịch vụ',
@@ -1044,7 +1468,7 @@ if df_bh_active is not None and not df_bh_active.empty:
                 col_b_ct_loai: st.column_config.TextColumn("Phân loại", width="small"),
                 col_b_ct_mavt: st.column_config.TextColumn("Mã sản phẩm", width="medium"),
                 col_b_mota: st.column_config.TextColumn("Tên công việc / Mô tả phụ tùng", width="large"),
-                "SL_DMS": st.column_config.NumberColumn("Số lượng / Giờ công", width="small"),
+                "SL_DMS": st.column_config.TextColumn("SL / Giờ", width="small"),
                 "Tiền xưởng (DMS)": st.column_config.NumberColumn("Tiền xưởng (no VAT)", format="%,d đ", width="medium"),
                 "Nhãn Trạng Thái": st.column_config.TextColumn("Lý do / Trạng thái", width="large")
             }
@@ -1052,14 +1476,15 @@ if df_bh_active is not None and not df_bh_active.empty:
                 df_b_ignored[[c for c in cols_ig_view if c in df_b_ignored.columns]],
                 use_container_width=True,
                 hide_index=True,
-                column_config=cfg_ig_view
+                column_config=cfg_ig_view,
+                height=480
             )
         else:
             st.info("Chưa có lệnh nào được gán nhãn Bỏ qua hoặc Không duyệt.")
 
     # TAB 7: HÓA ĐƠN XUẤT NHÀ MÁY
     with t_b_inv:
-        st.subheader(f"🧾 Hóa Đơn Xuất Nhà Máy ({sel_b_ky})")
+        st.markdown(f"#### 🧾 Hóa Đơn Xuất Nhà Máy ({sel_b_ky})")
         df_b_inv_target = df_b_filtered[
             (df_b_filtered['Kỳ_Tính_Toán_DXBH'] != 'Chưa duyệt') | 
             (df_b_filtered['WCS Số Kỳ Cụ Thể'] != 'Chưa duyệt')
@@ -1087,10 +1512,9 @@ if df_bh_active is not None and not df_bh_active.empty:
             )
             df_b_inv_summary.insert(0, 'STT', range(1, len(df_b_inv_summary) + 1))
 
-            st.markdown("##### ⚡ Áp dụng nhanh cho toàn bộ danh sách bên dưới:")
-            c_in1, c_in2, c_in3, c_btn = st.columns([2.5, 2.5, 3.5, 2.5])
+            c_in1, c_in2, c_in3, c_btn = st.columns([2.3, 2.2, 3.2, 2.3])
             with c_in1:
-                so_hd_b = st.text_input("Số HĐ xuất:", placeholder="VD: 0001234", key="b_in_shd")
+                so_hd_b = st.text_input("Số HĐ áp dụng nhanh:", placeholder="VD: 0001234", key="b_in_shd")
             with c_in2:
                 ngay_hd_b = st.text_input("Ngày xuất HĐ:", placeholder="VD: 25/09/2026", key="b_in_nhd")
             with c_in3:
@@ -1110,8 +1534,8 @@ if df_bh_active is not None and not df_bh_active.empty:
                 "WCS Số Kỳ Cụ Thể": st.column_config.TextColumn("Bảng kê / Kỳ", width="large", disabled=True),
                 col_b_ct_mavt: st.column_config.NumberColumn("Số mục", width="small", disabled=True),
                 "Tiền Quyết Toán": st.column_config.NumberColumn("Tiền Quyết Toán", format="%,d đ", width="medium", disabled=True),
-                "Số HĐ": st.column_config.TextColumn("Số HĐ (Gõ sửa trực tiếp)", width="medium"),
-                "Ngày HĐ": st.column_config.TextColumn("Ngày HĐ (Gõ sửa trực tiếp)", width="medium"),
+                "Số HĐ": st.column_config.TextColumn("Số HĐ (Sửa trực tiếp)", width="medium"),
+                "Ngày HĐ": st.column_config.TextColumn("Ngày HĐ (Sửa trực tiếp)", width="medium"),
                 "Nội Dung": st.column_config.TextColumn("Nội Dung", width="large", disabled=True)
             }
             cols_b_inv_show = ['STT', col_b_ct_lsc, 'Biển số', 'Cố vấn dịch vụ', 'WCS Số Kỳ Cụ Thể', col_b_ct_mavt, 'Tiền Quyết Toán', 'Số HĐ', 'Ngày HĐ', 'Nội Dung']
@@ -1121,13 +1545,13 @@ if df_bh_active is not None and not df_bh_active.empty:
                 use_container_width=True,
                 hide_index=True,
                 column_config=cfg_b_inv,
-                key="editor_hoa_don_bh"
+                key="editor_hoa_don_bh",
+                height=480
             )
 
             with c_btn:
-                st.write("")
-                st.write("")
-                if st.button("☁️ Lưu Hóa Đơn Lên GG Sheets", type="primary", use_container_width=True):
+                st.markdown("<div style='height:28px;'></div>", unsafe_allow_html=True)
+                if st.button("☁️ Lưu Hóa Đơn Lên Sheets", type="primary", use_container_width=True):
                     with st.spinner("⏳ Đang lưu số HĐ vào Google Sheets..."):
                         map_shd = edited_inv_df.set_index(col_b_ct_lsc)['Số HĐ'].to_dict()
                         map_nhd = edited_inv_df.set_index(col_b_ct_lsc)['Ngày HĐ'].to_dict()
@@ -1149,4 +1573,4 @@ if df_bh_active is not None and not df_bh_active.empty:
         else:
             st.info("Không có dữ liệu hóa đơn bảo hành cho kỳ này.")
 else:
-    st.info("💡 Chưa có dữ liệu đối soát bảo hành. Hãy mở mục **'Nạp Tệp Dữ Liệu Đối Soát'** phía trên để tải 2 tệp (Chi tiết lệnh + Cổng ĐXBH) lên.")
+    st.info("👈 Chưa có dữ liệu trên `ChiTiet_BaoHanh`. Hãy mở thanh **Sidebar bên trái** để nạp 2 tệp cốt lõi (`chitietlenh` + `dexuatbaohanh`).")
