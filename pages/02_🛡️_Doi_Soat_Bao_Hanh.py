@@ -526,12 +526,25 @@ def gop_cong_don_chi_tiet_bh(df_cu, df_moi, col_lsc, col_mavt, col_dx=""):
 
     for col_giu in ['Số HĐ', 'Ngày HĐ']:
         if col_giu in df_old.columns:
-            map_giu_full = df_old.drop_duplicates(subset=['_key'], keep='last').set_index('_key')[col_giu].to_dict()
-            map_giu_pair = df_old.drop_duplicates(subset=['_key_pair'], keep='last').set_index('_key_pair')[col_giu].to_dict()
+            def _clean_hd(v):
+                if pd.isna(v) or v is None:
+                    return ""
+                s = str(v).strip()
+                if s.lower() in ['', 'nan', 'none', 'nat']:
+                    return ""
+                if s.endswith('.0') and s[:-2].isdigit():
+                    s = s[:-2]
+                return s
+
+            df_old_hd = df_old[df_old[col_giu].apply(_clean_hd) != ''].copy()
+            map_giu_full = df_old_hd.drop_duplicates(subset=['_key'], keep='last').set_index('_key')[col_giu].apply(_clean_hd).to_dict()
+            map_giu_pair = df_old_hd.drop_duplicates(subset=['_key_pair'], keep='last').set_index('_key_pair')[col_giu].apply(_clean_hd).to_dict()
+
             if col_giu not in df_new.columns:
                 df_new[col_giu] = ""
             df_new[col_giu] = df_new.apply(
-                lambda r: r[col_giu] if str(r.get(col_giu, '')).strip() not in ['', 'nan', 'None']
+                lambda r: _clean_hd(r.get(col_giu, ''))
+                if _clean_hd(r.get(col_giu, '')) != ''
                 else (map_giu_full.get(r['_key']) or map_giu_pair.get(r['_key_pair'], '')),
                 axis=1
             )
