@@ -127,10 +127,74 @@ def xoa_sach_emoji(val):
         return ""
     return re.sub(r'[🔴🔵🟢⚪⏳⌛🚨💡🛠️🧾📋🔄🔎📌🚗🚕❌⚠️✅🔻]', '', s).strip()
 
-def luu_gsheet_bao_hanh_an_toan(df_target):
-    """Loại bỏ cột tạm và chuẩn hóa kiểu dữ liệu trước khi lưu lên ChiTiet_BaoHanh"""
+def gop_cong_don_chi_tiet_bh(df_cu, df_moi, col_lsc, col_mavt, col_dx=""):
+    """Gộp cộng dồn dữ liệu mới vào kho ChiTiet_BaoHanh cũ:
+    - Giữ lại 100% lịch sử các tháng cũ không có trong file mới.
+    - Cập nhật trạng thái/tiền mới cho các dòng trùng khóa (LSC + Mã VT + Số ĐXBH).
+    - Bảo toàn Số HĐ, Ngày HĐ và nhãn BỎ QUA đã lưu tay trước đó.
+    """
+    if df_cu is None or df_cu.empty:
+        return df_moi.copy()
+    if df_moi is None or df_moi.empty:
+        return df_cu.copy()
+
+    df_old = df_cu.copy()
+    df_new = df_moi.copy()
+
+    df_old.columns = [str(c).strip() for c in df_old.columns]
+    df_new.columns = [str(c).strip() for c in df_new.columns]
+
+    def tao_khoa(df_in):
+        c_lsc = next((c for c in df_in.columns if 'lệnh sửa chữa' in c.lower() or c == col_lsc), None)
+        c_vt = next((c for c in df_in.columns if 'mã sản phẩm' in c.lower() or 'mã vật tư' in c.lower() or c == col_mavt), None)
+        c_dx = next((c for c in df_in.columns if 'số đề xuất' in c.lower() or (col_dx and c == col_dx)), None)
+
+        k_lsc = df_in[c_lsc].apply(norm_lsc_key) if c_lsc else ""
+        k_vt = df_in[c_vt].apply(norm_lsc_key) if c_vt else ""
+        k_dx = df_in[c_dx].apply(norm_lsc_key) if c_dx else ""
+        return (k_lsc.astype(str) + "|" + k_vt.astype(str) + "|" + k_dx.astype(str))
+
+    df_old['_key'] = tao_khoa(df_old)
+    df_new['_key'] = tao_khoa(df_new)
+
+    for col_giu in ['Số HĐ', 'Ngày HĐ']:
+        if col_giu in df_old.columns:
+            map_giu = df_old.drop_duplicates(subset=['_key'], keep='last').set_index('_key')[col_giu].to_dict()
+            if col_giu not in df_new.columns:
+                df_new[col_giu] = ""
+            df_new[col_giu] = df_new.apply(
+                lambda r: r[col_giu] if str(r.get(col_giu, '')).strip() not in ['', 'nan', 'None'] else map_giu.get(r['_key'], ''),
+                axis=1
+            )
+
+    if 'Nhãn Trạng Thái' in df_old.columns:
+        bo_qua_keys = set(df_old[df_old['Nhãn Trạng Thái'].astype(str).str.lower().str.contains('bỏ qua', na=False)]['_key'])
+        if bo_qua_keys and 'Nhãn Trạng Thái' in df_new.columns:
+            df_new.loc[df_new['_key'].isin(bo_qua_keys), 'Nhãn Trạng Thái'] = 'BỎ QUA (Không theo dõi)'
+
+    new_keys_set = set(df_new['_key'])
+    df_old_keep = df_old[~df_old['_key'].isin(new_keys_set)].copy()
+
+    all_cols = list(dict.fromkeys(list(df_new.columns) + list(df_old_keep.columns)))
+    all_cols = [c for c in all_cols if c != '_key']
+
+    df_gop = pd.concat([df_old_keep, df_new], ignore_index=True)
+    df_gop = df_gop.drop(columns=['_key'], errors='ignore')
+    return df_gop[all_cols]
+
+def luu_gsheet_bao_hanh_an_toan(df_target, cong_don=False, col_lsc='Lệnh sửa chữa', col_mavt='Mã sản phẩm', col_dx=''):
+    """Chuẩn hóa kiểu dữ liệu và lưu lên ChiTiet_BaoHanh.
+    Nếu cong_don=True: đọc dữ liệu cũ từ Google Sheets và gộp cộng dồn trước khi ghi.
+    """
     df_save = df_target.copy()
-    cols_bo_qua = ['lsc_norm', 'mavt_norm', 'is_PDI']
+    if cong_don:
+        try:
+            df_cu = conn.read(worksheet="ChiTiet_BaoHanh", ttl=0)
+        except Exception:
+            df_cu = pd.DataFrame()
+        df_save = gop_cong_don_chi_tiet_bh(df_cu, df_save, col_lsc=col_lsc, col_mavt=col_mavt, col_dx=col_dx)
+
+    cols_bo_qua = ['lsc_norm', 'mavt_norm', 'is_PDI', '_key']
     df_save = df_save.drop(columns=[c for c in cols_bo_qua if c in df_save.columns])
     for c_num in ['SL_DMS', 'SL_WCS', 'Tiền xưởng (DMS)', 'Tien_DXBH', 'Tien_WCS']:
         if c_num in df_save.columns:
@@ -138,6 +202,7 @@ def luu_gsheet_bao_hanh_an_toan(df_target):
     for c_txt in df_save.select_dtypes(include='object').columns:
         df_save[c_txt] = df_save[c_txt].fillna('').astype(str).apply(xoa_sach_emoji)
     conn.update(worksheet="ChiTiet_BaoHanh", data=df_save)
+    return df_save
 
 def to_mau_trang_thai(val):
     s = str(val).lower()
@@ -174,7 +239,6 @@ def lay_du_lieu_master_data():
 
 df_master_ref = lay_du_lieu_master_data()
 
-# Tạo từ điển tra cứu nhanh thông tin Bảo hành từ MasterData
 master_bh_lookup = {}
 if not df_master_ref.empty and 'lsc_norm' in df_master_ref.columns:
     for _, r_m in df_master_ref.drop_duplicates(subset=['lsc_norm']).iterrows():
@@ -212,7 +276,6 @@ def ap_dung_dong_bo_tu_master(df_target):
         cur_wcs_col = str(r.get('WCS Số Kỳ Cụ Thể', '')).strip()
         cur_nhan = str(r.get('Nhãn Trạng Thái', '')).strip()
 
-        # Nếu MasterData đã có mã WCS hoặc đã xác nhận Đã duyệt
         if wcs_m or pdbh_m == 'Đã duyệt':
             if not cur_wcs_col or cur_wcs_col in ['Chưa duyệt', 'nan', 'None'] or 'Chờ WCS' in cur_wcs_col:
                 if wcs_m and ky_m:
@@ -232,7 +295,6 @@ def ap_dung_dong_bo_tu_master(df_target):
         elif pdbh_m == 'Từ chối':
             df_out.at[idx, 'Nhãn Trạng Thái'] = "⚪ TỪ CHỐI (MasterData)"
 
-        # Đồng bộ cột Ngày duyệt nếu đã có WCS / Đã duyệt trên MasterData
         ngay_hien_tai = str(r.get('Ngày_Duyệt_Format', '')).strip()
         if ngay_hien_tai.lower() in ['nan', 'none', 'nat', '', 'chưa duyệt']:
             if wcs_m or pdbh_m == 'Đã duyệt':
@@ -246,7 +308,7 @@ df_bh_active = None
 is_bh_from_gsheets = False
 
 with st.expander("📥 Nạp Tệp Dữ Liệu Đối Soát (Chỉ cần nạp 2 tệp số 2 & 3 là chạy mượt mà)", expanded=False):
-    st.info("💡 **Gợi ý:** Chỉ cần nạp **2 tệp cốt lõi (Chi tiết lệnh + Cổng ĐXBH)** là hệ thống tự chạy đối soát và tự động kế thừa mã WCS / Kỳ duyệt từ MasterData.")
+    st.info("💡 **Gợi ý:** Chỉ cần nạp **2 tệp cốt lõi (Chi tiết lệnh + Cổng ĐXBH)** là hệ thống tự chạy đối soát, **cộng dồn giữ lại lịch sử cũ** trên `ChiTiet_BaoHanh` và kế thừa mã WCS / Kỳ duyệt từ MasterData.")
     c_up1, c_up2 = st.columns(2)
     with c_up1:
         up_bh_db = st.file_uploader("1. Database Tổng (Tùy chọn - nếu không có sẽ tự lấy từ MasterData):", type=['csv', 'xlsx', 'xls'], key="bh_up_db")
@@ -310,7 +372,7 @@ if up_bh_ct and up_bh_dx:
         )
 
         col_b_dx_sl = next((c for c in df_b_dx.columns if 'số lượng' in c.lower()), 'Số lượng/số giờ thực tế')
-        col_b_dx_tien = next((c for c in df_b_dx.columns if 'tổng số tiền' in c.lower()), 'Tổng số tiền')
+        col_b_dx_tien = next((c for c in df_b_dx.columns if 'tổng số tiền' in c.lower() or 'thanh toán trước vat' in c.lower()), 'Tổng số tiền')
         col_b_dx_so_dx = next((c for c in df_b_dx.columns if 'số đề xuất' in c.lower()), 'Số đề xuất bảo hành')
         col_b_dx_tt = next((c for c in df_b_dx.columns if 'trạng thái' in c.lower() and 'phê duyệt' not in c.lower()), 'Trạng thái')
         col_b_dx_ngay_pd = next((c for c in df_b_dx.columns if 'ngày phê duyệt' in c.lower()), 'Ngày phê duyệt')
@@ -453,12 +515,15 @@ if up_bh_ct and up_bh_dx:
             return f"🔵 {tt_dx}"
 
         df_b_merged['Nhãn Trạng Thái'] = df_b_merged.apply(gan_nhan_chuyen_sau_bh, axis=1)
-        
-        # Đồng bộ ngược lại thông tin Đã duyệt, Ngày duyệt & Mã WCS từ MasterData nếu có
         df_b_merged = ap_dung_dong_bo_tu_master(df_b_merged)
         df_bh_active = df_b_merged.copy()
 
-        hash_str = f"{len(df_b_ct)}_{len(df_b_dx)}_{up_bh_wcs.name if up_bh_wcs else 'no_wcs'}"
+        # Hash chính xác hơn dựa trên tên + kích thước từng file
+        hash_str = (
+            f"{up_bh_ct.name}_{up_bh_ct.size}_"
+            f"{up_bh_dx.name}_{up_bh_dx.size}_"
+            f"{up_bh_wcs.name}_{up_bh_wcs.size}" if up_bh_wcs else f"{up_bh_ct.name}_{up_bh_ct.size}_{up_bh_dx.name}_{up_bh_dx.size}_no_wcs"
+        )
         current_bh_hash = hashlib.md5(hash_str.encode()).hexdigest()
 
         if "last_bh_sync_hash" not in st.session_state:
@@ -466,17 +531,28 @@ if up_bh_ct and up_bh_dx:
 
         if st.session_state.last_bh_sync_hash != current_bh_hash:
             try:
-                with st.spinner("⏳ Đang lưu kho vào sheet ChiTiet_BaoHanh..."):
+                with st.spinner("⏳ Đang gộp cộng dồn vào kho ChiTiet_BaoHanh (giữ nguyên lịch sử cũ)..."):
                     cols_bh_sync = [
                         col_b_ct_lsc, 'Biển số', 'Số khung', 'Cố vấn dịch vụ', 'Trạng thái DMS', 'Thời gian đóng LSC',
                         col_b_ct_loai, col_b_ct_mavt, col_b_mota, 'SL_DMS', 'SL_WCS',
                         'Tiền xưởng (DMS)', 'Tien_DXBH', 'Tien_WCS',
-                        'Ngày_Duyệt_Format', 'WCS Số Kỳ Cụ Thể', 'Kỳ_Tính_Toán_DXBH', 'Nhãn Trạng Thái', col_b_dx_so_dx
+                        'Ngày_Duyệt_Format', 'WCS Số Kỳ Cụ Thể', 'Kỳ_Tính_Toán_DXBH', 'Nhãn Trạng Thái', col_b_dx_so_dx,
+                        'Số HĐ', 'Ngày HĐ'
                     ]
                     cols_valid_sync = [c for c in cols_bh_sync if c in df_b_merged.columns]
-                    luu_gsheet_bao_hanh_an_toan(df_b_merged[cols_valid_sync])
+                    df_sau_gop = luu_gsheet_bao_hanh_an_toan(
+                        df_b_merged[cols_valid_sync],
+                        cong_don=True,
+                        col_lsc=col_b_ct_lsc,
+                        col_mavt=col_b_ct_mavt,
+                        col_dx=col_b_dx_so_dx
+                    )
+                    df_bh_active = df_sau_gop.copy()
+                    df_bh_active['lsc_norm'] = df_bh_active[col_b_ct_lsc].apply(norm_lsc_key)
+                    df_bh_active = ap_dung_dong_bo_tu_master(df_bh_active)
+
                     st.session_state.last_bh_sync_hash = current_bh_hash
-                    st.toast("✅ Đã cập nhật xong sheet ChiTiet_BaoHanh!", icon="🚀")
+                    st.toast(f"✅ Đã cộng dồn xong vào ChiTiet_BaoHanh! Tổng kho: {len(df_sau_gop)} dòng.", icon="🚀")
             except Exception as e_gs_bh:
                 st.warning(f"⚠️ Chưa ghi được lên Google Sheets: {e_gs_bh}")
 
@@ -544,7 +620,6 @@ elif df_bh_active is None:
                 if 'TienCong_DMS' not in df_bh_active.columns:
                     df_bh_active['TienCong_DMS'] = 0.0
 
-                # Đồng bộ tự động thông tin đã duyệt, ngày duyệt & mã WCS từ MasterData
                 df_bh_active = ap_dung_dong_bo_tu_master(df_bh_active)
     except Exception:
         pass
