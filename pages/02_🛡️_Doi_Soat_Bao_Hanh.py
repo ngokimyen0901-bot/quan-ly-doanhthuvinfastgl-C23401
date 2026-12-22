@@ -299,6 +299,17 @@ def norm_lsc_key(val):
     s = str(val).split('(')[0].strip().upper()
     return re.sub(r'[^A-Z0-9]', '', s)
 
+def clean_hd_val(v):
+    """Làm sạch Số HĐ / Ngày HĐ đọc từ Google Sheets (xóa .0 thừa, bỏ nan/none)"""
+    if pd.isna(v) or v is None:
+        return ""
+    s = str(v).strip()
+    if s.lower() in ['', 'nan', 'none', 'nat']:
+        return ""
+    if s.endswith('.0') and s[:-2].isdigit():
+        s = s[:-2]
+    return s
+
 def clean_num_bh(val):
     """Hàm ép số an toàn: hỗ trợ cả 2,768,394 lẫn 2.768.394 lẫn số thực"""
     if pd.isna(val) or val is None:
@@ -427,7 +438,6 @@ def parse_ngay_linh_hoat(val, dayfirst=False):
     if pd.isna(val) or not str(val).strip() or str(val).strip().lower() in ['nan', 'none', 'nat', 'chưa duyệt', '-']:
         return pd.NaT
     s = str(val).strip()
-    # Nếu là dạng YYYY/MM/DD hoặc YYYY-MM-DD (chuẩn quốc tế từ DMS)
     if re.match(r'^\d{4}[/-]\d{1,2}[/-]\d{1,2}', s):
         return pd.to_datetime(s, errors='coerce')
     dt = pd.to_datetime(s, errors='coerce', dayfirst=dayfirst)
@@ -499,6 +509,18 @@ def xep_hang_uu_tien_dxbh(tt_str):
         return 4
     return 2
 
+def chuan_hoa_cot_hd(df_in):
+    """Đảm bảo 2 cột 'Số HĐ' và 'Ngày HĐ' luôn tồn tại chuẩn tên và sạch dữ liệu"""
+    if df_in is None or df_in.empty:
+        return df_in
+    df_out = df_in.copy()
+    col_shd_raw = next((c for c in df_out.columns if any(k in c.lower() for k in ['số hđ', 'số hd', 'số hóa đơn'])), None)
+    col_nhd_raw = next((c for c in df_out.columns if any(k in c.lower() for k in ['ngày hđ', 'ngày hd', 'ngày hóa đơn'])), None)
+
+    df_out['Số HĐ'] = df_out[col_shd_raw].apply(clean_hd_val) if col_shd_raw else ""
+    df_out['Ngày HĐ'] = df_out[col_nhd_raw].apply(clean_hd_val) if col_nhd_raw else ""
+    return df_out
+
 def gop_cong_don_chi_tiet_bh(df_cu, df_moi, col_lsc, col_mavt, col_dx=""):
     if df_cu is None or df_cu.empty:
         return df_moi.copy()
@@ -510,6 +532,8 @@ def gop_cong_don_chi_tiet_bh(df_cu, df_moi, col_lsc, col_mavt, col_dx=""):
 
     df_old.columns = [str(c).strip() for c in df_old.columns]
     df_new.columns = [str(c).strip() for c in df_new.columns]
+
+    df_old = chuan_hoa_cot_hd(df_old)
 
     def tao_khoa_cap(df_in):
         c_lsc = next((c for c in df_in.columns if 'lệnh sửa chữa' in c.lower() or c == col_lsc), None)
@@ -526,25 +550,15 @@ def gop_cong_don_chi_tiet_bh(df_cu, df_moi, col_lsc, col_mavt, col_dx=""):
 
     for col_giu in ['Số HĐ', 'Ngày HĐ']:
         if col_giu in df_old.columns:
-            def _clean_hd(v):
-                if pd.isna(v) or v is None:
-                    return ""
-                s = str(v).strip()
-                if s.lower() in ['', 'nan', 'none', 'nat']:
-                    return ""
-                if s.endswith('.0') and s[:-2].isdigit():
-                    s = s[:-2]
-                return s
-
-            df_old_hd = df_old[df_old[col_giu].apply(_clean_hd) != ''].copy()
-            map_giu_full = df_old_hd.drop_duplicates(subset=['_key'], keep='last').set_index('_key')[col_giu].apply(_clean_hd).to_dict()
-            map_giu_pair = df_old_hd.drop_duplicates(subset=['_key_pair'], keep='last').set_index('_key_pair')[col_giu].apply(_clean_hd).to_dict()
+            df_old_hd = df_old[df_old[col_giu].apply(clean_hd_val) != ''].copy()
+            map_giu_full = df_old_hd.drop_duplicates(subset=['_key'], keep='last').set_index('_key')[col_giu].apply(clean_hd_val).to_dict()
+            map_giu_pair = df_old_hd.drop_duplicates(subset=['_key_pair'], keep='last').set_index('_key_pair')[col_giu].apply(clean_hd_val).to_dict()
 
             if col_giu not in df_new.columns:
                 df_new[col_giu] = ""
             df_new[col_giu] = df_new.apply(
-                lambda r: _clean_hd(r.get(col_giu, ''))
-                if _clean_hd(r.get(col_giu, '')) != ''
+                lambda r: clean_hd_val(r.get(col_giu, ''))
+                if clean_hd_val(r.get(col_giu, '')) != ''
                 else (map_giu_full.get(r['_key']) or map_giu_pair.get(r['_key_pair'], '')),
                 axis=1
             )
@@ -986,6 +1000,7 @@ if up_bh_ct and up_bh_dx:
                         col_dx=col_b_dx_so_dx
                     )
                     df_bh_active = df_sau_gop.copy()
+                    df_bh_active = chuan_hoa_cot_hd(df_bh_active)
                     df_bh_active['lsc_norm'] = df_bh_active[col_b_ct_lsc].apply(norm_lsc_key)
                     df_bh_active = ap_dung_dong_bo_tu_master(df_bh_active)
 
@@ -1004,6 +1019,7 @@ elif df_bh_active is None:
             if df_bh_from_gsheet is not None and not df_bh_from_gsheet.empty:
                 df_bh_active = df_bh_from_gsheet.copy()
                 df_bh_active.columns = [str(c).strip() for c in df_bh_active.columns]
+                df_bh_active = chuan_hoa_cot_hd(df_bh_active)
                 is_bh_from_gsheets = True
                 
                 col_b_ct_lsc = next((c for c in df_bh_active.columns if 'lệnh sửa chữa' in c.lower()), 'Lệnh sửa chữa')
@@ -1075,7 +1091,7 @@ with st.sidebar:
 # NỘI DUNG CHÍNH
 # ==============================================================================
 if df_bh_active is not None and not df_bh_active.empty:
-    df_bh_m = df_bh_active.copy()
+    df_bh_m = chuan_hoa_cot_hd(df_bh_active.copy())
 
     # Ép Thời gian đóng LSC & Ngày duyệt về chuẩn dd/mm/yyyy HH:MM (24 giờ)
     if 'Thời gian đóng LSC' in df_bh_m.columns:
@@ -1094,7 +1110,6 @@ if df_bh_active is not None and not df_bh_active.empty:
 
         df_bh_m['Ngày_Duyệt_Format'] = df_bh_m['Ngày_Duyệt_Format'].apply(_chuan_hoa_chuoi_nhieu_ngay_duyet)
 
-    # Tính lại Kỳ quyết toán cho những dòng cũ đang bị gán nhầm 'Chưa duyệt' dù đã có Ngày duyệt
     def _cap_nhat_ky_neu_bi_sai(r):
         cur_wcs = chuan_hoa_ky_thang(r.get('WCS Số Kỳ Cụ Thể', ''))
         if cur_wcs and cur_wcs.lower() not in ['chưa duyệt', 'nan', 'none']:
@@ -1597,11 +1612,11 @@ if df_bh_active is not None and not df_bh_active.empty:
                 'Tien_DXBH': 'sum',
                 'Tien_WCS': lambda x: sum(clean_num_bh(v) for v in x),
                 'Trạng Thái Chuẩn': lambda x: (
-    TT_DA_DUYET if TT_DA_DUYET in set(x)
-    else (TT_TRA_LAI if TT_TRA_LAI in set(x)
-    else (TT_CHUA_DUYET if TT_CHUA_DUYET in set(x)
-    else (TT_CHUA_UP if TT_CHUA_UP in set(x) else TT_BO_QUA)))
-)
+                    TT_DA_DUYET if TT_DA_DUYET in set(x)
+                    else (TT_TRA_LAI if TT_TRA_LAI in set(x)
+                    else (TT_CHUA_DUYET if TT_CHUA_DUYET in set(x)
+                    else (TT_CHUA_UP if TT_CHUA_UP in set(x) else TT_BO_QUA)))
+                )
             }).rename(columns={
                 col_b_ct_mavt: 'Số mục (Part/Công)',
                 'Tiền xưởng (DMS)': 'Tổng tiền xưởng (no VAT)',
@@ -1793,10 +1808,7 @@ if df_bh_active is not None and not df_bh_active.empty:
         ].copy()
         
         if not df_b_inv_target.empty:
-            if 'Số HĐ' not in df_b_inv_target.columns:
-                df_b_inv_target['Số HĐ'] = ""
-            if 'Ngày HĐ' not in df_b_inv_target.columns:
-                df_b_inv_target['Ngày HĐ'] = ""
+            df_b_inv_target = chuan_hoa_cot_hd(df_b_inv_target)
 
             df_b_inv_summary = df_b_inv_target.groupby(['lsc_norm', col_b_ct_lsc], as_index=False).agg({
                 'Biển số': 'first',
@@ -1812,17 +1824,8 @@ if df_bh_active is not None and not df_bh_active.empty:
                 col_b_ct_mavt: 'count',
                 'Tien_WCS': lambda x: sum(clean_num_bh(v) for v in x),
                 'Tien_DXBH': 'sum',
-                'Số HĐ': lambda x: next(
-                    (
-                        str(v).strip()[:-2] if str(v).strip().endswith('.0') and str(v).strip()[:-2].isdigit() else str(v).strip()
-                        for v in x if pd.notna(v) and str(v).strip().lower() not in ['', 'nan', 'none', 'nat']
-                    ),
-                    ''
-                ),
-                'Ngày HĐ': lambda x: next(
-                    (str(v).strip() for v in x if pd.notna(v) and str(v).strip().lower() not in ['', 'nan', 'none', 'nat']),
-                    ''
-                ),
+                'Số HĐ': lambda x: next((clean_hd_val(v) for v in x if clean_hd_val(v) != ''), ''),
+                'Ngày HĐ': lambda x: next((clean_hd_val(v) for v in x if clean_hd_val(v) != ''), ''),
             })
 
             df_b_inv_summary['Tiền Quyết Toán'] = df_b_inv_summary.apply(
@@ -1844,6 +1847,9 @@ if df_bh_active is not None and not df_bh_active.empty:
                 df_b_inv_summary['Ngày HĐ'] = ngay_hd_b
             df_b_inv_summary['Nội Dung'] = noidung_hd_b
 
+            cnt_co_shd = int((df_b_inv_summary['Số HĐ'].astype(str).str.strip() != '').sum())
+            st.caption(f"📌 Đã nhận diện **{cnt_co_shd}/{len(df_b_inv_summary)} lệnh** có Số HĐ trong dữ liệu đang lọc.")
+
             cfg_b_inv = {
                 "STT": st.column_config.NumberColumn("STT", width="small", disabled=True),
                 col_b_ct_lsc: st.column_config.TextColumn("Lệnh sửa chữa", width="medium", disabled=True),
@@ -1864,7 +1870,7 @@ if df_bh_active is not None and not df_bh_active.empty:
                 use_container_width=True,
                 hide_index=True,
                 column_config=cfg_b_inv,
-                key="editor_hoa_don_bh",
+                key=f"editor_hoa_don_bh_{sel_b_ky}",
                 height=520
             )
 
