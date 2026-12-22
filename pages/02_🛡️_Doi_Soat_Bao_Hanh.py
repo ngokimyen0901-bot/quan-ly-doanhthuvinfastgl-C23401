@@ -461,32 +461,59 @@ def kiem_tra_sau_29082026_bh(lsc_str, ngay_str=""):
         except Exception:
             pass
     if pd.notna(ngay_str) and str(ngay_str).strip():
-        dt = pd.to_datetime(ngay_str, errors='coerce', dayfirst=True)
+        dt = parse_ngay_vf_chuan(ngay_str)
         if pd.notna(dt):
             return dt >= pd.Timestamp("2026-08-29")
     return True
 
-def parse_ngay_linh_hoat(val, dayfirst=True):
-    """Đọc ngày giờ linh hoạt. Mặc định dayfirst=True cho định dạng Việt Nam (dd/mm/yyyy)."""
-    if pd.isna(val) or not str(val).strip() or str(val).strip().lower() in ['nan', 'none', 'nat', 'chưa duyệt', '-']:
+def parse_ngay_vf_chuan(val):
+    """Đọc ngày giờ chuẩn Việt Nam (dd/mm/yyyy), hỗ trợ cả 'HH:MM DD/MM/YYYY' từ Cổng VinFast."""
+    if pd.isna(val) or val is None:
         return pd.NaT
+    if isinstance(val, (pd.Timestamp, np.datetime64)):
+        return pd.to_datetime(val, errors='coerce')
     s = str(val).strip()
-    if re.match(r'^\d{4}[/-]\d{1,2}[/-]\d{1,2}', s):
-        return pd.to_datetime(s, errors='coerce')
-    dt = pd.to_datetime(s, errors='coerce', dayfirst=dayfirst)
-    if pd.isna(dt):
-        dt = pd.to_datetime(s, errors='coerce', dayfirst=not dayfirst)
-    return dt
+    if not s or s.lower() in ['nan', 'none', 'nat', 'chưa duyệt', '-']:
+        return pd.NaT
+
+    # Dạng "14:13 09/12/2026"
+    m_hm_dmy = re.match(r'^(\d{1,2}:\d{2}(?::\d{2})?)\s+(\d{1,2})/(\d{1,2})/(\d{4})$', s)
+    if m_hm_dmy:
+        gio, d, mo, y = m_hm_dmy.group(1), int(m_hm_dmy.group(2)), int(m_hm_dmy.group(3)), int(m_hm_dmy.group(4))
+        if d <= 12 and mo > 12:
+            d, mo = mo, d
+        return pd.to_datetime(f"{y:04d}-{mo:02d}-{d:02d} {gio}", errors='coerce')
+
+    # Dạng "YYYY-MM-DD HH:MM" hoặc "YYYY/MM/DD"
+    m_ymd = re.match(r'^(\d{4})[/-](\d{1,2})[/-](\d{1,2})(?:\s+(.*))?$', s)
+    if m_ymd:
+        y, mo, d = int(m_ymd.group(1)), int(m_ymd.group(2)), int(m_ymd.group(3))
+        gio = (m_ymd.group(4) or "00:00").strip()
+        return pd.to_datetime(f"{y:04d}-{mo:02d}-{d:02d} {gio}", errors='coerce')
+
+    # Dạng "DD/MM/YYYY HH:MM" hoặc "DD/MM/YYYY"
+    m_dmy = re.match(r'^(\d{1,2})[/-](\d{1,2})[/-](\d{4})(?:\s+(.*))?$', s)
+    if m_dmy:
+        d, mo, y = int(m_dmy.group(1)), int(m_dmy.group(2)), int(m_dmy.group(3))
+        gio = (m_dmy.group(4) or "00:00").strip()
+        if d <= 12 and mo > 12:
+            d, mo = mo, d
+        return pd.to_datetime(f"{y:04d}-{mo:02d}-{d:02d} {gio}", errors='coerce')
+
+    return pd.to_datetime(s, errors='coerce', dayfirst=True)
+
+def parse_ngay_linh_hoat(val, dayfirst=True):
+    return parse_ngay_vf_chuan(val)
 
 def format_ngay_gio_24h(val, dayfirst=True):
     """Chuẩn hóa mọi chuỗi ngày giờ về dd/mm/yyyy HH:MM (24 giờ)."""
-    dt = parse_ngay_linh_hoat(val, dayfirst=dayfirst)
+    dt = parse_ngay_vf_chuan(val)
     if pd.isna(dt):
         return ""
     return dt.strftime('%d/%m/%Y %H:%M')
 
 def tinh_ky_quyet_toan_bh(ngay_val):
-    dt = parse_ngay_linh_hoat(ngay_val, dayfirst=True)
+    dt = parse_ngay_vf_chuan(ngay_val)
     if pd.isna(dt) or dt < pd.Timestamp("2026-08-29"):
         return "Chưa duyệt"
     if dt.day <= 22:
@@ -501,7 +528,7 @@ def tinh_ky_quyet_toan_bh(ngay_val):
     return f"Kỳ Tháng {thang:02d}/{nam}"
 
 def format_ngay_duyet_an_toan(ngay_val):
-    dt = parse_ngay_linh_hoat(ngay_val, dayfirst=True)
+    dt = parse_ngay_vf_chuan(ngay_val)
     if pd.isna(dt):
         return "Chưa duyệt"
     return dt.strftime('%d/%m/%Y %H:%M')
@@ -873,9 +900,9 @@ if up_bh_ct and up_bh_dx:
         df_b_dx['Ngày_Duyệt_Format'] = df_b_dx[col_b_dx_ngay_pd].apply(format_ngay_duyet_an_toan)
 
         df_b_dx['_rank_tt'] = df_b_dx[col_b_dx_tt].apply(xep_hang_uu_tien_dxbh)
-        df_b_dx['_sort_dt'] = df_b_dx[col_b_dx_ngay_pd].apply(lambda x: parse_ngay_linh_hoat(x, dayfirst=True))
+        df_b_dx['_sort_dt'] = df_b_dx[col_b_dx_ngay_pd].apply(parse_ngay_vf_chuan)
         if col_b_dx_ngay_sua:
-            df_b_dx['_sort_dt'] = df_b_dx['_sort_dt'].fillna(df_b_dx[col_b_dx_ngay_sua].apply(lambda x: parse_ngay_linh_hoat(x, dayfirst=True)))
+            df_b_dx['_sort_dt'] = df_b_dx['_sort_dt'].fillna(df_b_dx[col_b_dx_ngay_sua].apply(parse_ngay_vf_chuan))
         df_b_dx['_sort_dt'] = df_b_dx['_sort_dt'].fillna(pd.Timestamp("1900-01-01"))
 
         df_b_dx_best = (
