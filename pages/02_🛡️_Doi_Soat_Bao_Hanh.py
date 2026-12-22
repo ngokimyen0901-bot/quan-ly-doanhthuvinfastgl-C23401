@@ -466,8 +466,8 @@ def kiem_tra_sau_29082026_bh(lsc_str, ngay_str=""):
             return dt >= pd.Timestamp("2026-08-29")
     return True
 
-def parse_ngay_linh_hoat(val, dayfirst=False):
-    """Đọc ngày giờ linh hoạt. Mặc định dayfirst=False để đọc chuẩn MM/DD/YYYY từ cổng VinFast"""
+def parse_ngay_linh_hoat(val, dayfirst=True):
+    """Đọc ngày giờ linh hoạt. Mặc định dayfirst=True cho định dạng Việt Nam (dd/mm/yyyy)."""
     if pd.isna(val) or not str(val).strip() or str(val).strip().lower() in ['nan', 'none', 'nat', 'chưa duyệt', '-']:
         return pd.NaT
     s = str(val).strip()
@@ -478,15 +478,15 @@ def parse_ngay_linh_hoat(val, dayfirst=False):
         dt = pd.to_datetime(s, errors='coerce', dayfirst=not dayfirst)
     return dt
 
-def format_ngay_gio_24h(val, dayfirst=False):
-    """Chuẩn hóa mọi chuỗi ngày giờ về dd/mm/yyyy HH:MM (24 giờ)"""
+def format_ngay_gio_24h(val, dayfirst=True):
+    """Chuẩn hóa mọi chuỗi ngày giờ về dd/mm/yyyy HH:MM (24 giờ)."""
     dt = parse_ngay_linh_hoat(val, dayfirst=dayfirst)
     if pd.isna(dt):
         return ""
     return dt.strftime('%d/%m/%Y %H:%M')
 
 def tinh_ky_quyet_toan_bh(ngay_val):
-    dt = parse_ngay_linh_hoat(ngay_val, dayfirst=False)
+    dt = parse_ngay_linh_hoat(ngay_val, dayfirst=True)
     if pd.isna(dt) or dt < pd.Timestamp("2026-08-29"):
         return "Chưa duyệt"
     if dt.day <= 22:
@@ -501,7 +501,7 @@ def tinh_ky_quyet_toan_bh(ngay_val):
     return f"Kỳ Tháng {thang:02d}/{nam}"
 
 def format_ngay_duyet_an_toan(ngay_val):
-    dt = parse_ngay_linh_hoat(ngay_val, dayfirst=False)
+    dt = parse_ngay_linh_hoat(ngay_val, dayfirst=True)
     if pd.isna(dt):
         return "Chưa duyệt"
     return dt.strftime('%d/%m/%Y %H:%M')
@@ -873,9 +873,9 @@ if up_bh_ct and up_bh_dx:
         df_b_dx['Ngày_Duyệt_Format'] = df_b_dx[col_b_dx_ngay_pd].apply(format_ngay_duyet_an_toan)
 
         df_b_dx['_rank_tt'] = df_b_dx[col_b_dx_tt].apply(xep_hang_uu_tien_dxbh)
-        df_b_dx['_sort_dt'] = df_b_dx[col_b_dx_ngay_pd].apply(lambda x: parse_ngay_linh_hoat(x, dayfirst=False))
+        df_b_dx['_sort_dt'] = df_b_dx[col_b_dx_ngay_pd].apply(lambda x: parse_ngay_linh_hoat(x, dayfirst=True))
         if col_b_dx_ngay_sua:
-            df_b_dx['_sort_dt'] = df_b_dx['_sort_dt'].fillna(df_b_dx[col_b_dx_ngay_sua].apply(lambda x: parse_ngay_linh_hoat(x, dayfirst=False)))
+            df_b_dx['_sort_dt'] = df_b_dx['_sort_dt'].fillna(df_b_dx[col_b_dx_ngay_sua].apply(lambda x: parse_ngay_linh_hoat(x, dayfirst=True)))
         df_b_dx['_sort_dt'] = df_b_dx['_sort_dt'].fillna(pd.Timestamp("1900-01-01"))
 
         df_b_dx_best = (
@@ -1006,7 +1006,7 @@ if up_bh_ct and up_bh_dx:
             if ky_dx and ky_dx not in ['Chưa duyệt', 'nan', 'None']:
                 m_t = re.search(r'Tháng \d{1,2}/\d{4}', ky_dx)
                 t_str = chuan_hoa_ky_thang(m_t.group(0)) if m_t else ky_dx
-                return f"Cổng VF ({t_str} - Chờ WCS)"
+                return f"Duyệt cổng - Chờ WCS ({t_str})"
             return "Chưa duyệt"
 
         df_b_merged['WCS Số Kỳ Cụ Thể'] = df_b_merged.apply(dinh_danh_ky_cu_the_bh, axis=1)
@@ -1138,7 +1138,7 @@ if df_bh_active is not None and not df_bh_active.empty:
     # Ép Thời gian đóng LSC & Ngày duyệt về chuẩn dd/mm/yyyy HH:MM (24 giờ)
     if 'Thời gian đóng LSC' in df_bh_m.columns:
         df_bh_m['Thời gian đóng LSC'] = df_bh_m['Thời gian đóng LSC'].apply(
-            lambda x: format_ngay_gio_24h(x, dayfirst=False) or str(x)
+            lambda x: format_ngay_gio_24h(x, dayfirst=True) or str(x)
         )
 
     if 'Ngày_Duyệt_Format' in df_bh_m.columns:
@@ -1156,7 +1156,7 @@ if df_bh_active is not None and not df_bh_active.empty:
         if la_dong_khong_claim(r):
             return ""
         cur_wcs = chuan_hoa_ky_thang(r.get('WCS Số Kỳ Cụ Thể', ''))
-        if cur_wcs and cur_wcs.lower() not in ['chưa duyệt', 'nan', 'none']:
+        if cur_wcs and trich_xuat_ma_wcs(cur_wcs):
             return cur_wcs
         ngay_d = str(r.get('Ngày_Duyệt_Format', '')).strip()
         if ngay_d and ngay_d.lower() not in ['chưa duyệt', 'nan', 'none']:
@@ -1165,8 +1165,10 @@ if df_bh_active is not None and not df_bh_active.empty:
             if ky_tinh != 'Chưa duyệt':
                 m_t = re.search(r'Tháng \d{1,2}/\d{4}', ky_tinh)
                 t_str = chuan_hoa_ky_thang(m_t.group(0)) if m_t else ky_tinh
-                return f"Cổng VF ({t_str} - Chờ WCS)"
-        return cur_wcs if cur_wcs else 'Chưa duyệt'
+                return f"Duyệt cổng - Chờ WCS ({t_str})"
+        if cur_wcs and cur_wcs.lower() not in ['chưa duyệt', 'nan', 'none']:
+            return re.sub(r'(?:Cổng VF|Duyệt cổng)\s*(?:-\s*Chờ WCS\s*)?\((Tháng \d{2}/\d{2})(?:\s*-\s*Chờ WCS)?\)', r'Duyệt cổng - Chờ WCS (\1)', cur_wcs)
+        return 'Chưa duyệt'
 
     df_bh_m['WCS Số Kỳ Cụ Thể'] = df_bh_m.apply(_cap_nhat_ky_neu_bi_sai, axis=1)
     df_bh_m['Trạng Thái Chuẩn'] = df_bh_m['Nhãn Trạng Thái'].apply(quy_doi_trang_thai_co_dinh)
@@ -1878,7 +1880,7 @@ if df_bh_active is not None and not df_bh_active.empty:
             (~df_b_filtered.apply(la_dong_khong_claim, axis=1)) &
             (
                 (df_b_filtered['Kỳ_Tính_Toán_DXBH'] != 'Chưa duyệt') |
-                (df_b_filtered['WCS Số Kỳ Cụ Thể'].isin(['Chưa duyệt', '']) == False)
+                (~df_b_filtered['WCS Số Kỳ Cụ Thể'].isin(['Chưa duyệt', '']))
             )
         ].copy()
 
