@@ -1778,33 +1778,6 @@ if df_bh_active is not None and not df_bh_active.empty:
                         st.error("❌ Không tìm thấy lệnh / mã phụ tùng tương ứng!")
                 else:
                     st.warning("Vui lòng nhập mã lệnh sửa chữa!")
-        with c_in_ig:
-            nhap_lsc_bo_qua = st.text_input(
-                "⚡ Nhập nhanh mã LSC muốn gán nhãn BỎ QUA:",
-                placeholder="VD: C23401-WO-260909-0008 hoặc chỉ cần gõ 260909-0008",
-                key="input_nhanh_bo_qua"
-            )
-        with c_btn_ig:
-            st.markdown("<div style='height:28px;'></div>", unsafe_allow_html=True)
-            if st.button("➕ Gán nhãn Bỏ Qua", type="primary", use_container_width=True):
-                if nhap_lsc_bo_qua.strip():
-                    key_nhap = norm_lsc_key(nhap_lsc_bo_qua)
-                    matched_norms = [norm for norm in df_bh_m['lsc_norm'].unique() if key_nhap in norm]
-                    if matched_norms:
-                        for m_norm in matched_norms:
-                            st.session_state.ds_bo_qua.add(m_norm)
-                            df_bh_m.loc[df_bh_m['lsc_norm'] == m_norm, 'Nhãn Trạng Thái'] = 'BỎ QUA (Không theo dõi)'
-                        try:
-                            luu_gsheet_bao_hanh_an_toan(df_bh_m)
-                            st.toast("✅ Đã lưu trạng thái Bỏ Qua lên Google Sheets!", icon="🚀")
-                        except Exception as e_save:
-                            st.warning(f"Lưu bộ nhớ tạm: {e_save}")
-                        st.success(f"Đã gán nhãn BỎ QUA thành công cho: {nhap_lsc_bo_qua}")
-                        st.rerun()
-                    else:
-                        st.error(f"❌ Không tìm thấy lệnh '{nhap_lsc_bo_qua}' trong hệ thống dữ liệu!")
-                else:
-                    st.warning("Vui lòng nhập mã lệnh sửa chữa!")
 
         df_b_ignored = df_bh_m[
             df_bh_m['lsc_norm'].isin(st.session_state.ds_bo_qua) | 
