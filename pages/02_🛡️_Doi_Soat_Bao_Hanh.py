@@ -337,7 +337,7 @@ def format_vnd(val):
         return "0 đ"
 
 def chuan_hoa_ky_thang(val):
-    """Chuẩn hóa mọi định dạng 'Tháng 9/26', 'Tháng 9/2026', 'Tháng 09/26' -> 'Tháng 09/26'"""
+    """Chuẩn hóa mọi định dạng 'Tháng 9/26', 'Tháng 9/2026', 'Tháng 09/26' -> 'Tháng 09/26' và xóa dấu | thừa"""
     if pd.isna(val) or val is None:
         return ""
     s = str(val).strip()
@@ -351,7 +351,48 @@ def chuan_hoa_ky_thang(val):
             yy = yy[-2:]
         return f"Tháng {mm:02d}/{yy}"
 
-    return re.sub(r'[Tt]háng\s*(\d{1,2})\s*/\s*(\d{2,4})', _repl, s)
+    res = re.sub(r'[Tt]háng\s*(\d{1,2})\s*/\s*(\d{2,4})', _repl, s)
+    parts = [p.strip() for p in res.split('|') if p.strip()]
+    return " | ".join(dict.fromkeys(parts))
+
+def lay_khoang_ngay_ky_phe_duyet(wcs_ky_str):
+    """Từ chuỗi 'Tháng 09/26' hoặc 'Kỳ Tháng 09/2026' -> trả về khoảng ngày chu kỳ 23-22"""
+    if pd.isna(wcs_ky_str) or not str(wcs_ky_str).strip():
+        return ""
+    s = str(wcs_ky_str).strip()
+    if s.lower() in ['chưa duyệt', 'nan', 'none', 'nat']:
+        return ""
+
+    matches = re.findall(r'[Tt]háng\s*(\d{1,2})\s*/\s*(\d{2,4})', s)
+    if not matches:
+        return ""
+
+    khoang_ngay_list = []
+    seen = set()
+    for mm_str, yy_str in matches:
+        thang = int(mm_str)
+        nam = int(yy_str)
+        if nam < 100:
+            nam += 2000
+
+        if (nam, thang) in seen:
+            continue
+        seen.add((nam, thang))
+
+        if thang == 1:
+            thang_truoc, nam_truoc = 12, nam - 1
+        else:
+            thang_truoc, nam_truoc = thang - 1, nam
+
+        if nam == 2026 and thang == 9:
+            ngay_bd = "29/08/2026"
+        else:
+            ngay_bd = f"23/{thang_truoc:02d}/{nam_truoc}"
+
+        ngay_kt = f"22/{thang:02d}/{nam}"
+        khoang_ngay_list.append(f"{ngay_bd} – {ngay_kt}")
+
+    return " | ".join(khoang_ngay_list)
 
 def trich_xuat_ma_wcs(text_val):
     if pd.isna(text_val) or text_val is None:
@@ -381,19 +422,28 @@ def kiem_tra_sau_29082026_bh(lsc_str, ngay_str=""):
             return dt >= pd.Timestamp("2026-08-29")
     return True
 
-def parse_ngay_linh_hoat(val):
+def parse_ngay_linh_hoat(val, dayfirst=False):
+    """Đọc ngày giờ linh hoạt. Mặc định dayfirst=False để đọc chuẩn MM/DD/YYYY từ cổng VinFast"""
     if pd.isna(val) or not str(val).strip() or str(val).strip().lower() in ['nan', 'none', 'nat', 'chưa duyệt', '-']:
         return pd.NaT
     s = str(val).strip()
+    # Nếu là dạng YYYY/MM/DD hoặc YYYY-MM-DD (chuẩn quốc tế từ DMS)
     if re.match(r'^\d{4}[/-]\d{1,2}[/-]\d{1,2}', s):
         return pd.to_datetime(s, errors='coerce')
-    dt = pd.to_datetime(s, errors='coerce', dayfirst=True)
+    dt = pd.to_datetime(s, errors='coerce', dayfirst=dayfirst)
     if pd.isna(dt):
-        dt = pd.to_datetime(s, errors='coerce', dayfirst=False)
+        dt = pd.to_datetime(s, errors='coerce', dayfirst=not dayfirst)
     return dt
 
+def format_ngay_gio_24h(val, dayfirst=False):
+    """Chuẩn hóa mọi chuỗi ngày giờ về dd/mm/yyyy HH:MM (24 giờ)"""
+    dt = parse_ngay_linh_hoat(val, dayfirst=dayfirst)
+    if pd.isna(dt):
+        return ""
+    return dt.strftime('%d/%m/%Y %H:%M')
+
 def tinh_ky_quyet_toan_bh(ngay_val):
-    dt = parse_ngay_linh_hoat(ngay_val)
+    dt = parse_ngay_linh_hoat(ngay_val, dayfirst=False)
     if pd.isna(dt) or dt < pd.Timestamp("2026-08-29"):
         return "Chưa duyệt"
     if dt.day <= 22:
@@ -408,7 +458,7 @@ def tinh_ky_quyet_toan_bh(ngay_val):
     return f"Kỳ Tháng {thang:02d}/{nam}"
 
 def format_ngay_duyet_an_toan(ngay_val):
-    dt = parse_ngay_linh_hoat(ngay_val)
+    dt = parse_ngay_linh_hoat(ngay_val, dayfirst=False)
     if pd.isna(dt):
         return "Chưa duyệt"
     return dt.strftime('%d/%m/%Y %H:%M')
@@ -422,7 +472,6 @@ def xoa_sach_emoji(val):
     return re.sub(r'[🔴🔵🟢⚪⏳⌛🚨💡🛠️🧾📋🔄🔎📌🚗🚕❌⚠️✅🔻↳]', '', s).strip()
 
 def quy_doi_trang_thai_co_dinh(nhan_raw):
-    """Ép mọi chuỗi trạng thái chi tiết về đúng 5 nhóm cố định"""
     s = str(nhan_raw or "").lower()
     if any(k in s for k in ['bỏ qua', 'từ chối', 'không duyệt', 'không claim']):
         return TT_BO_QUA
@@ -437,7 +486,6 @@ def quy_doi_trang_thai_co_dinh(nhan_raw):
     return TT_CHUA_DUYET
 
 def xep_hang_uu_tien_dxbh(tt_str):
-    """Chấm điểm ưu tiên khi 1 cặp (LSC + Mã VT) có nhiều đề xuất bảo hành (vd: Hủy rồi đẩy lại)"""
     s = str(tt_str or "").lower()
     if 'huỷ' in s or 'hủy' in s:
         return 0
@@ -452,11 +500,6 @@ def xep_hang_uu_tien_dxbh(tt_str):
     return 2
 
 def gop_cong_don_chi_tiet_bh(df_cu, df_moi, col_lsc, col_mavt, col_dx=""):
-    """Gộp cộng dồn thông minh:
-    - Giữ lại 100% lịch sử cũ không nằm trong file mới.
-    - Tránh nhân đôi dòng khi 1 phụ tùng chuyển từ 'Chưa upload'/'Hủy' sang 'Đã có ĐXBH mới'.
-    - Bảo toàn Số HĐ, Ngày HĐ, nhãn BỎ QUA, và Tien_WCS/SL_WCS đã lưu trước đó.
-    """
     if df_cu is None or df_cu.empty:
         return df_moi.copy()
     if df_moi is None or df_moi.empty:
@@ -481,7 +524,6 @@ def gop_cong_don_chi_tiet_bh(df_cu, df_moi, col_lsc, col_mavt, col_dx=""):
     df_old['_key_pair'], df_old['_key'], df_old['_dx_norm'] = tao_khoa_cap(df_old)
     df_new['_key_pair'], df_new['_key'], df_new['_dx_norm'] = tao_khoa_cap(df_new)
 
-    # Bảo toàn Số HĐ, Ngày HĐ
     for col_giu in ['Số HĐ', 'Ngày HĐ']:
         if col_giu in df_old.columns:
             map_giu_full = df_old.drop_duplicates(subset=['_key'], keep='last').set_index('_key')[col_giu].to_dict()
@@ -494,7 +536,6 @@ def gop_cong_don_chi_tiet_bh(df_cu, df_moi, col_lsc, col_mavt, col_dx=""):
                 axis=1
             )
 
-    # Bảo toàn Tien_WCS & SL_WCS cũ nếu file mới chưa nạp kèm bảng kê WCS
     for col_wcs_num in ['Tien_WCS', 'SL_WCS']:
         if col_wcs_num in df_old.columns:
             df_old_num = df_old.copy()
@@ -507,13 +548,11 @@ def gop_cong_don_chi_tiet_bh(df_cu, df_moi, col_lsc, col_mavt, col_dx=""):
                 axis=1
             )
 
-    # Bảo toàn nhãn BỎ QUA
     if 'Nhãn Trạng Thái' in df_old.columns:
         bo_qua_keys = set(df_old[df_old['Nhãn Trạng Thái'].astype(str).str.lower().str.contains('bỏ qua', na=False)]['_key_pair'])
         if bo_qua_keys and 'Nhãn Trạng Thái' in df_new.columns:
             df_new.loc[df_new['_key_pair'].isin(bo_qua_keys), 'Nhãn Trạng Thái'] = 'BỎ QUA (Không theo dõi)'
 
-    # Loại bỏ dòng cũ nếu cùng cặp (LSC + VT) đã có dữ liệu mới (tránh trùng dòng khi Hủy -> Đẩy lại ĐXBH mới)
     new_pairs_set = set(df_new['_key_pair'])
     df_old_keep = df_old[~df_old['_key_pair'].isin(new_pairs_set)].copy()
 
@@ -533,7 +572,7 @@ def luu_gsheet_bao_hanh_an_toan(df_target, cong_don=False, col_lsc='Lệnh sửa
             df_cu = pd.DataFrame()
         df_save = gop_cong_don_chi_tiet_bh(df_cu, df_save, col_lsc=col_lsc, col_mavt=col_mavt, col_dx=col_dx)
 
-    cols_bo_qua = ['lsc_norm', 'mavt_norm', 'is_PDI', '_key', '_key_pair', '_dx_norm', 'Trạng Thái Chuẩn']
+    cols_bo_qua = ['lsc_norm', 'mavt_norm', 'is_PDI', '_key', '_key_pair', '_dx_norm', 'Trạng Thái Chuẩn', 'Ngày Kỳ Phê Duyệt']
     df_save = df_save.drop(columns=[c for c in cols_bo_qua if c in df_save.columns])
     for c_num in ['SL_DMS', 'SL_WCS', 'Tiền xưởng (DMS)', 'Tien_DXBH', 'Tien_WCS']:
         if c_num in df_save.columns:
@@ -767,14 +806,12 @@ if up_bh_ct and up_bh_dx:
         df_b_dx['Kỳ_Tính_Toán_DXBH'] = df_b_dx[col_b_dx_ngay_pd].apply(tinh_ky_quyet_toan_bh)
         df_b_dx['Ngày_Duyệt_Format'] = df_b_dx[col_b_dx_ngay_pd].apply(format_ngay_duyet_an_toan)
 
-        # XỬ LÝ ĐỀ XUẤT HỦY / ĐẨY LẠI: Xếp hạng ưu tiên để không cộng đôi tiền & loại bỏ dòng Hủy nếu đã có bản thay thế
         df_b_dx['_rank_tt'] = df_b_dx[col_b_dx_tt].apply(xep_hang_uu_tien_dxbh)
-        df_b_dx['_sort_dt'] = df_b_dx[col_b_dx_ngay_pd].apply(parse_ngay_linh_hoat)
+        df_b_dx['_sort_dt'] = df_b_dx[col_b_dx_ngay_pd].apply(lambda x: parse_ngay_linh_hoat(x, dayfirst=False))
         if col_b_dx_ngay_sua:
-            df_b_dx['_sort_dt'] = df_b_dx['_sort_dt'].fillna(df_b_dx[col_b_dx_ngay_sua].apply(parse_ngay_linh_hoat))
+            df_b_dx['_sort_dt'] = df_b_dx['_sort_dt'].fillna(df_b_dx[col_b_dx_ngay_sua].apply(lambda x: parse_ngay_linh_hoat(x, dayfirst=False)))
         df_b_dx['_sort_dt'] = df_b_dx['_sort_dt'].fillna(pd.Timestamp("1900-01-01"))
 
-        # Chỉ lấy đề xuất tốt nhất (mới nhất & có hiệu lực cao nhất) cho mỗi cặp (LSC + Mã VT)
         df_b_dx_best = (
             df_b_dx.sort_values(by=['_rank_tt', '_sort_dt'], ascending=[False, False])
             .drop_duplicates(subset=['lsc_norm', 'mavt_norm'], keep='first')
@@ -878,7 +915,6 @@ if up_bh_ct and up_bh_dx:
             tt_lower = tt_dx.lower()
             if any(k in tt_lower for k in ['không duyệt', 'từ chối', 'bỏ qua']):
                 return f"⚪ {tt_dx.upper()}"
-            # Chỉ có dòng Hủy (chưa đẩy lại đề xuất mới) -> đưa vào nhóm Chưa up đề xuất bảo hành
             if 'huỷ' in tt_lower or 'hủy' in tt_lower:
                 return "🔴 CHƯA UP ĐỀ XUẤT BẢO HÀNH (Bản cũ đã hủy)"
             if pd.isna(r.get(col_b_dx_so_dx)) or not str(r.get(col_b_dx_so_dx)).strip():
@@ -1027,8 +1063,42 @@ with st.sidebar:
 # ==============================================================================
 if df_bh_active is not None and not df_bh_active.empty:
     df_bh_m = df_bh_active.copy()
-    df_bh_m['WCS Số Kỳ Cụ Thể'] = df_bh_m['WCS Số Kỳ Cụ Thể'].apply(chuan_hoa_ky_thang)
+
+    # Ép Thời gian đóng LSC & Ngày duyệt về chuẩn dd/mm/yyyy HH:MM (24 giờ)
+    if 'Thời gian đóng LSC' in df_bh_m.columns:
+        df_bh_m['Thời gian đóng LSC'] = df_bh_m['Thời gian đóng LSC'].apply(
+            lambda x: format_ngay_gio_24h(x, dayfirst=False) or str(x)
+        )
+
+    if 'Ngày_Duyệt_Format' in df_bh_m.columns:
+        def _chuan_hoa_chuoi_nhieu_ngay_duyet(val):
+            s = str(val).strip()
+            if not s or s.lower() in ['nan', 'none', 'nat', 'chưa duyệt']:
+                return 'Chưa duyệt'
+            parts = [format_ngay_duyet_an_toan(p.strip()) for p in s.split(',') if p.strip()]
+            parts = [p for p in parts if p != 'Chưa duyệt']
+            return ", ".join(dict.fromkeys(parts)) if parts else 'Chưa duyệt'
+
+        df_bh_m['Ngày_Duyệt_Format'] = df_bh_m['Ngày_Duyệt_Format'].apply(_chuan_hoa_chuoi_nhieu_ngay_duyet)
+
+    # Tính lại Kỳ quyết toán cho những dòng cũ đang bị gán nhầm 'Chưa duyệt' dù đã có Ngày duyệt
+    def _cap_nhat_ky_neu_bi_sai(r):
+        cur_wcs = chuan_hoa_ky_thang(r.get('WCS Số Kỳ Cụ Thể', ''))
+        if cur_wcs and cur_wcs.lower() not in ['chưa duyệt', 'nan', 'none']:
+            return cur_wcs
+        ngay_d = str(r.get('Ngày_Duyệt_Format', '')).strip()
+        if ngay_d and ngay_d.lower() not in ['chưa duyệt', 'nan', 'none']:
+            first_dt = ngay_d.split(',')[0].strip()
+            ky_tinh = tinh_ky_quyet_toan_bh(first_dt)
+            if ky_tinh != 'Chưa duyệt':
+                m_t = re.search(r'Tháng \d{1,2}/\d{4}', ky_tinh)
+                t_str = chuan_hoa_ky_thang(m_t.group(0)) if m_t else ky_tinh
+                return f"Cổng VF ({t_str} - Chờ WCS)"
+        return cur_wcs if cur_wcs else 'Chưa duyệt'
+
+    df_bh_m['WCS Số Kỳ Cụ Thể'] = df_bh_m.apply(_cap_nhat_ky_neu_bi_sai, axis=1)
     df_bh_m['Trạng Thái Chuẩn'] = df_bh_m['Nhãn Trạng Thái'].apply(quy_doi_trang_thai_co_dinh)
+    df_bh_m['Ngày Kỳ Phê Duyệt'] = df_bh_m['WCS Số Kỳ Cụ Thể'].apply(lay_khoang_ngay_ky_phe_duyet)
 
     all_wcs_codes = set()
     for val_w in df_bh_m['WCS Số Kỳ Cụ Thể'].dropna().unique():
@@ -1113,7 +1183,8 @@ if df_bh_active is not None and not df_bh_active.empty:
             df_b_filtered['Cố vấn dịch vụ'].astype(str).str.lower().str.contains(kw, na=False) |
             df_b_filtered[col_b_ct_mavt].astype(str).str.lower().str.contains(kw, na=False) |
             df_b_filtered[col_b_mota].astype(str).str.lower().str.contains(kw, na=False) |
-            df_b_filtered['WCS Số Kỳ Cụ Thể'].astype(str).str.lower().str.contains(kw, na=False)
+            df_b_filtered['WCS Số Kỳ Cụ Thể'].astype(str).str.lower().str.contains(kw, na=False) |
+            df_b_filtered['Ngày Kỳ Phê Duyệt'].astype(str).str.lower().str.contains(kw, na=False)
         )
         matched_lscs = df_b_filtered[mask_kw]['lsc_norm'].unique()
         df_b_filtered = df_b_filtered[df_b_filtered['lsc_norm'].isin(matched_lscs)]
@@ -1126,7 +1197,6 @@ if df_bh_active is not None and not df_bh_active.empty:
         has_wcs_code = bool(trich_xuat_ma_wcs(wcs_txt)) or bool(trich_xuat_ma_wcs(nhan_txt))
         return not has_wcs_code
 
-    # ĐỒNG BỘ 100%: Tách các RO đã có ít nhất 1 mục duyệt / chờ duyệt
     ro_co_muc_claim_roi = set(
         df_bh_m[df_bh_m['Trạng Thái Chuẩn'].isin([TT_DA_DUYET, TT_CHUA_DUYET])]['lsc_norm']
     )
@@ -1411,7 +1481,7 @@ if df_bh_active is not None and not df_bh_active.empty:
         else:
             st.success("🎉 Không có lệnh nào bị trả lại trong kỳ lọc này.")
 
-    # TAB 2: CHƯA UP ĐỀ XUẤT BẢO HÀNH (GỒM CẢ BẢN CHỈ CÓ DÒNG HỦY)
+    # TAB 2: CHƯA UP ĐỀ XUẤT BẢO HÀNH
     with t_tab_xanh:
         st.markdown("#### 🔵 Danh Sách Xe Hoàn Thành Chưa Up Đề Xuất Bảo Hành (Gồm Cả Lệnh Đã Hủy Chưa Đẩy Lại)")
         if not df_chua_claim_thuc.empty:
@@ -1443,6 +1513,7 @@ if df_bh_active is not None and not df_bh_active.empty:
                 'Thời gian đóng LSC': 'first',
                 'Ngày_Duyệt_Format': lambda x: ", ".join(sorted(set(str(v) for v in x if str(v).strip() not in ['Chưa duyệt', 'nan', 'None', '']))) or 'Chưa rõ',
                 'WCS Số Kỳ Cụ Thể': lambda x: " | ".join(sorted(set(chuan_hoa_ky_thang(v) for v in x if pd.notna(v) and str(v).strip()))),
+                'Ngày Kỳ Phê Duyệt': lambda x: " | ".join(sorted(set(str(v) for v in x if pd.notna(v) and str(v).strip()))),
                 col_b_ct_mavt: 'count',
                 'Tiền xưởng (DMS)': 'sum',
                 'Tien_DXBH': 'sum',
@@ -1473,6 +1544,7 @@ if df_bh_active is not None and not df_bh_active.empty:
                     "Tiền xưởng (no VAT)": st.column_config.NumberColumn(format="%,d đ", width="medium"),
                     "Tiền ĐXBH (no VAT)": st.column_config.NumberColumn(format="%,d đ", width="medium"),
                     "WCS Số Kỳ Cụ Thể": st.column_config.TextColumn("Kỳ / Ghi chú hiện tại", width="large"),
+                    "Ngày Kỳ Phê Duyệt": st.column_config.TextColumn("Khoảng Ngày Kỳ", width="medium"),
                     "Nhãn Trạng Thái": st.column_config.TextColumn("Trạng thái", width="large")
                 }
             )
@@ -1493,6 +1565,7 @@ if df_bh_active is not None and not df_bh_active.empty:
         "Tiền WCS duyệt (no VAT)": st.column_config.NumberColumn(format="%,d đ", width="medium"),
         "Ngày duyệt lệnh": st.column_config.TextColumn("Ngày duyệt", width="medium"),
         "WCS Số Kỳ Cụ Thể": st.column_config.TextColumn("Bảng Kê / Kỳ Duyệt", width="large"),
+        "Ngày Kỳ Phê Duyệt": st.column_config.TextColumn("Khoảng Ngày Kỳ", width="medium"),
         "Trạng Thái Chuẩn": st.column_config.TextColumn("Trạng Thái", width="medium")
     }
 
@@ -1505,6 +1578,7 @@ if df_bh_active is not None and not df_bh_active.empty:
                 'Thời gian đóng LSC': 'first',
                 'Ngày_Duyệt_Format': lambda x: ", ".join(sorted(set(str(v) for v in x if str(v).strip() not in ['Chưa duyệt', 'nan', 'None', '']))) if any(str(v).strip() not in ['Chưa duyệt', 'nan', 'None', ''] for v in x) else 'Chưa duyệt',
                 'WCS Số Kỳ Cụ Thể': lambda x: " | ".join(sorted(set(chuan_hoa_ky_thang(v) for v in x if pd.notna(v) and str(v).strip() not in ['', 'nan', 'None']))),
+                'Ngày Kỳ Phê Duyệt': lambda x: " | ".join(sorted(set(str(v) for v in x if pd.notna(v) and str(v).strip()))),
                 col_b_ct_mavt: 'count',
                 'Tiền xưởng (DMS)': 'sum',
                 'Tien_DXBH': 'sum',
@@ -1522,7 +1596,7 @@ if df_bh_active is not None and not df_bh_active.empty:
             cols_b_show_ro = [
                 'STT', col_b_ct_lsc, 'Biển số', 'Cố vấn dịch vụ', 'Trạng thái DMS', 'Thời gian đóng LSC',
                 'Số mục (Part/Công)', 'Tổng tiền xưởng (no VAT)', 'Tiền ĐXBH (no VAT)',
-                'Tiền WCS duyệt (no VAT)', 'Ngày duyệt lệnh', 'WCS Số Kỳ Cụ Thể', 'Trạng Thái Chuẩn'
+                'Tiền WCS duyệt (no VAT)', 'Ngày duyệt lệnh', 'WCS Số Kỳ Cụ Thể', 'Ngày Kỳ Phê Duyệt', 'Trạng Thái Chuẩn'
             ]
             df_display_ro = df_b_ro_grouped[[c for c in cols_b_show_ro if c in df_b_ro_grouped.columns]].copy()
 
@@ -1574,10 +1648,11 @@ if df_bh_active is not None and not df_bh_active.empty:
             sel_b_split_ro = st.selectbox("🔍 Bấm chọn xe xem chi tiết vật tư & giờ công từng đợt:", df_b_split_show[col_b_ct_lsc].unique(), key="sb_split_ro")
             df_b_ro_sp_detail = df_bh_m[df_bh_m[col_b_ct_lsc] == sel_b_split_ro].copy()
             df_b_ro_sp_detail.insert(0, 'STT', range(1, len(df_b_ro_sp_detail) + 1))
-            cols_b_sp_dt = ['STT', col_b_ct_mavt, col_b_mota, col_b_ct_loai, 'SL_DMS', 'TienCong_DMS', 'Tien_WCS', 'Ngày_Duyệt_Format', 'Trạng Thái Chuẩn', 'WCS Số Kỳ Cụ Thể']
+            cols_b_sp_dt = ['STT', col_b_ct_mavt, col_b_mota, col_b_ct_loai, 'SL_DMS', 'TienCong_DMS', 'Tien_WCS', 'Ngày_Duyệt_Format', 'Trạng Thái Chuẩn', 'WCS Số Kỳ Cụ Thể', 'Ngày Kỳ Phê Duyệt']
             cfg_sub_sp = {
                 "Trạng Thái Chuẩn": st.column_config.TextColumn("Trạng Thái", width="medium"),
-                "WCS Số Kỳ Cụ Thể": st.column_config.TextColumn("Bảng Kê / Kỳ", width="large")
+                "WCS Số Kỳ Cụ Thể": st.column_config.TextColumn("Bảng Kê / Kỳ", width="large"),
+                "Ngày Kỳ Phê Duyệt": st.column_config.TextColumn("Khoảng Ngày Kỳ", width="medium")
             }
             st_styled_sub = df_b_ro_sp_detail[[c for c in cols_b_sp_dt if c in df_b_ro_sp_detail.columns]].style.map(to_mau_trang_thai, subset=['Trạng Thái Chuẩn'])
             st.dataframe(st_styled_sub, use_container_width=True, hide_index=True, column_config=cfg_sub_sp)
@@ -1593,7 +1668,7 @@ if df_bh_active is not None and not df_bh_active.empty:
             df_b_dt_show.insert(0, 'STT', range(1, len(df_b_dt_show) + 1))
             cols_b_dt_view = [
                 'STT', col_b_ct_lsc, 'Biển số', 'Cố vấn dịch vụ', col_b_ct_mavt, col_b_mota, col_b_ct_loai,
-                'SL_DMS', 'SL_WCS', 'Tiền xưởng (DMS)', 'Tien_WCS', 'Ngày_Duyệt_Format', 'WCS Số Kỳ Cụ Thể', 'Trạng Thái Chuẩn'
+                'SL_DMS', 'SL_WCS', 'Tiền xưởng (DMS)', 'Tien_WCS', 'Ngày_Duyệt_Format', 'WCS Số Kỳ Cụ Thể', 'Ngày Kỳ Phê Duyệt', 'Trạng Thái Chuẩn'
             ]
             df_dt_view = df_b_dt_show[[c for c in cols_b_dt_view if c in df_b_dt_show.columns]]
 
@@ -1616,6 +1691,7 @@ if df_bh_active is not None and not df_bh_active.empty:
                 "Tiền xưởng (DMS)": st.column_config.NumberColumn(format="%,d đ", width="medium"),
                 "Tien_WCS": st.column_config.NumberColumn(format="%,d đ", width="medium"),
                 "WCS Số Kỳ Cụ Thể": st.column_config.TextColumn("Bảng Kê / Kỳ Duyệt", width="large"),
+                "Ngày Kỳ Phê Duyệt": st.column_config.TextColumn("Khoảng Ngày Kỳ", width="medium"),
                 "Trạng Thái Chuẩn": st.column_config.TextColumn("Trạng Thái", width="medium")
             }
             st_styled_dt = df_dt_view.style.map(to_mau_trang_thai, subset=['Trạng Thái Chuẩn'])
@@ -1708,6 +1784,7 @@ if df_bh_active is not None and not df_bh_active.empty:
                 'Biển số': 'first',
                 'Cố vấn dịch vụ': 'first',
                 'WCS Số Kỳ Cụ Thể': lambda x: chuan_hoa_ky_thang(x.iloc[0]) if len(x) > 0 else '',
+                'Ngày Kỳ Phê Duyệt': 'first',
                 col_b_ct_mavt: 'count',
                 'Tien_WCS': lambda x: sum(clean_num_bh(v) for v in x),
                 'Tien_DXBH': 'sum',
@@ -1740,13 +1817,14 @@ if df_bh_active is not None and not df_bh_active.empty:
                 "Biển số": st.column_config.TextColumn("Biển số", width="small", disabled=True),
                 "Cố vấn dịch vụ": st.column_config.TextColumn("Cố vấn dịch vụ", width="medium", disabled=True),
                 "WCS Số Kỳ Cụ Thể": st.column_config.TextColumn("Bảng kê / Kỳ", width="large", disabled=True),
+                "Ngày Kỳ Phê Duyệt": st.column_config.TextColumn("Khoảng Ngày Kỳ", width="medium", disabled=True),
                 col_b_ct_mavt: st.column_config.NumberColumn("Số mục", width="small", disabled=True),
                 "Tiền Quyết Toán": st.column_config.NumberColumn("Tiền Quyết Toán", format="%,d đ", width="medium", disabled=True),
                 "Số HĐ": st.column_config.TextColumn("Số HĐ (Sửa trực tiếp)", width="medium"),
                 "Ngày HĐ": st.column_config.TextColumn("Ngày HĐ (Sửa trực tiếp)", width="medium"),
                 "Nội Dung": st.column_config.TextColumn("Nội Dung", width="large", disabled=True)
             }
-            cols_b_inv_show = ['STT', col_b_ct_lsc, 'Biển số', 'Cố vấn dịch vụ', 'WCS Số Kỳ Cụ Thể', col_b_ct_mavt, 'Tiền Quyết Toán', 'Số HĐ', 'Ngày HĐ', 'Nội Dung']
+            cols_b_inv_show = ['STT', col_b_ct_lsc, 'Biển số', 'Cố vấn dịch vụ', 'WCS Số Kỳ Cụ Thể', 'Ngày Kỳ Phê Duyệt', col_b_ct_mavt, 'Tiền Quyết Toán', 'Số HĐ', 'Ngày HĐ', 'Nội Dung']
             
             edited_inv_df = st.data_editor(
                 df_b_inv_summary[[c for c in cols_b_inv_show if c in df_b_inv_summary.columns]],
