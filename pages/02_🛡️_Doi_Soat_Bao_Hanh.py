@@ -1735,7 +1735,49 @@ if df_bh_active is not None and not df_bh_active.empty:
     # TAB 7: CHI TIẾT TỪNG DÒNG BỎ QUA
     with t_b_ignore:
         st.markdown("#### ⚪ Chi Tiết Các Hạng Mục Bỏ Qua & Hãng Không Duyệt (Xưởng Tự Chịu)")
-        c_in_ig, c_btn_ig = st.columns([7.5, 2.5])
+        c_in_ig, c_in_vt, c_btn_ig = st.columns([4.5, 3.0, 2.5])
+        with c_in_ig:
+            nhap_lsc_bo_qua = st.text_input(
+                "⚡ Nhập mã LSC:",
+                placeholder="VD: C23401-WO-261010-0041 hoặc 261010-0041",
+                key="input_nhanh_bo_qua"
+            )
+        with c_in_vt:
+            nhap_vt_bo_qua = st.text_input(
+                "Mã phụ tùng/công (bỏ trống = cả lệnh):",
+                placeholder="VD: FLU20050003",
+                key="input_nhanh_vt_bo_qua"
+            )
+        with c_btn_ig:
+            st.markdown("<div style='height:28px;'></div>", unsafe_allow_html=True)
+            if st.button("➕ Gán nhãn Bỏ Qua", type="primary", use_container_width=True):
+                if nhap_lsc_bo_qua.strip():
+                    key_lsc = norm_lsc_key(nhap_lsc_bo_qua)
+                    key_vt = norm_lsc_key(nhap_vt_bo_qua) if nhap_vt_bo_qua.strip() else ""
+
+                    mask_lsc = df_bh_m['lsc_norm'].astype(str).str.contains(key_lsc, na=False)
+                    if key_vt:
+                        mask_target = mask_lsc & (df_bh_m[col_b_ct_mavt].apply(norm_lsc_key) == key_vt)
+                    else:
+                        mask_target = mask_lsc
+
+                    if mask_target.any():
+                        if not key_vt:
+                            for m_norm in df_bh_m.loc[mask_target, 'lsc_norm'].unique():
+                                st.session_state.ds_bo_qua.add(m_norm)
+                        df_bh_m.loc[mask_target, 'Nhãn Trạng Thái'] = 'BỎ QUA (Không theo dõi)'
+                        try:
+                            luu_gsheet_bao_hanh_an_toan(df_bh_m)
+                            st.toast("✅ Đã lưu trạng thái Bỏ Qua lên Google Sheets!", icon="🚀")
+                        except Exception as e_save:
+                            st.warning(f"Lưu bộ nhớ tạm: {e_save}")
+                        msg_ok = f"{nhap_lsc_bo_qua} - mã {nhap_vt_bo_qua}" if key_vt else nhap_lsc_bo_qua
+                        st.success(f"Đã gán nhãn BỎ QUA thành công cho: {msg_ok}")
+                        st.rerun()
+                    else:
+                        st.error("❌ Không tìm thấy lệnh / mã phụ tùng tương ứng!")
+                else:
+                    st.warning("Vui lòng nhập mã lệnh sửa chữa!")
         with c_in_ig:
             nhap_lsc_bo_qua = st.text_input(
                 "⚡ Nhập nhanh mã LSC muốn gán nhãn BỎ QUA:",
