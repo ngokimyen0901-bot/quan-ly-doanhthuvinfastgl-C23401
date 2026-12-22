@@ -1583,7 +1583,12 @@ if df_bh_active is not None and not df_bh_active.empty:
                 'Tiền xưởng (DMS)': 'sum',
                 'Tien_DXBH': 'sum',
                 'Tien_WCS': lambda x: sum(clean_num_bh(v) for v in x),
-                'Trạng Thái Chuẩn': lambda x: " | ".join(sorted(set(x)))
+                'Trạng Thái Chuẩn': lambda x: (
+    TT_DA_DUYET if TT_DA_DUYET in set(x)
+    else (TT_TRA_LAI if TT_TRA_LAI in set(x)
+    else (TT_CHUA_DUYET if TT_CHUA_DUYET in set(x)
+    else (TT_CHUA_UP if TT_CHUA_UP in set(x) else TT_BO_QUA)))
+)
             }).rename(columns={
                 col_b_ct_mavt: 'Số mục (Part/Công)',
                 'Tiền xưởng (DMS)': 'Tổng tiền xưởng (no VAT)',
