@@ -824,9 +824,6 @@ def ap_dung_wcs_len_df(df_base, up_wcs):
     df_wcs_raw['SL_WCS_NEW'] = lam_sach_cot_sl_gsheet(df_wcs_raw[col_wcs_sl]) if col_wcs_sl in df_wcs_raw.columns else 0.0
     df_wcs_raw['Tien_WCS_NEW'] = df_wcs_raw[col_wcs_amt].apply(clean_num_bh) if col_wcs_amt in df_wcs_raw.columns else 0.0
 
-    def _extract_codes(v):
-        return trich_xuat_ma_wcs(v)
-
     wcs_codes_by_pair = {}
     wcs_codes_by_wo = {}
     wcs_sl_by_pair = {}
@@ -837,7 +834,7 @@ def ap_dung_wcs_len_df(df_base, up_wcs):
         mat_k = r['mavt_norm']
         if not wo_k:
             continue
-        codes = _extract_codes(r.get(col_wcs_bk, ''))
+        codes = trich_xuat_ma_wcs(r.get(col_wcs_bk, ''))
         if codes:
             b_wo = wcs_codes_by_wo.setdefault(wo_k, [])
             for c in codes:
@@ -866,7 +863,6 @@ def ap_dung_wcs_len_df(df_base, up_wcs):
     if 'WCS Số Kỳ Cụ Thể' not in df_out.columns:
         df_out['WCS Số Kỳ Cụ Thể'] = ''
 
-    # Đếm tổng mục & mục đã khớp WCS theo WO (không so tiền bán lẻ/buôn)
     wo_total_map = {}
     wo_matched_map = {}
     for wo_k, grp in df_out.groupby('lsc_norm', sort=False):
