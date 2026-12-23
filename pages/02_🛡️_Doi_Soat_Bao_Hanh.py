@@ -270,26 +270,26 @@ def doc_file_linh_hoat(file_obj):
 
     if file_name.endswith(('.xlsx', '.xls')):
         try:
-            return pd.read_excel(io.BytesIO(raw_bytes))
+            return pd.read_excel(io.BytesIO(raw_bytes), dtype=str)
         except Exception:
             pass
 
     encodings = ['utf-8-sig', 'utf-8', 'utf-16', 'utf-16le', 'utf-16be', 'cp1252', 'latin1']
     for enc in encodings:
         try:
-            df = pd.read_csv(io.BytesIO(raw_bytes), encoding=enc, sep=None, engine='python')
+            df = pd.read_csv(io.BytesIO(raw_bytes), encoding=enc, sep=None, engine='python', dtype=str)
             if df is not None and not df.empty:
                 return df
         except Exception:
             try:
-                df = pd.read_csv(io.BytesIO(raw_bytes), encoding=enc, low_memory=False)
+                df = pd.read_csv(io.BytesIO(raw_bytes), encoding=enc, low_memory=False, dtype=str)
                 if df is not None and not df.empty:
                     return df
             except Exception:
                 continue
 
     try:
-        return pd.read_excel(io.BytesIO(raw_bytes))
+        return pd.read_excel(io.BytesIO(raw_bytes), dtype=str)
     except Exception as e:
         raise ValueError(f"Không thể đọc được định dạng tệp '{file_obj.name}'. Chi tiết: {e}")
 
@@ -299,8 +299,8 @@ def norm_lsc_key(val):
     s = str(val).split('(')[0].strip().upper()
     return re.sub(r'[^A-Z0-9]', '', s)
 
-def clean_hd_val(v):
-    """Làm sạch Số HĐ / Ngày HĐ đọc từ Google Sheets (xóa .0 thừa, bỏ nan/none)"""
+def clean_text_strict(v):
+    """Ép chuỗi sạch cho Biển số / Số HĐ / Ngày HĐ (chống .0, scientific notation, nan)."""
     if pd.isna(v) or v is None:
         return ""
     s = str(v).strip()
@@ -311,13 +311,17 @@ def clean_hd_val(v):
     return s
 
 def clean_num_bh(val):
-    """Hàm ép số an toàn: hỗ trợ cả 2,768,394 lẫn 2.768.394 lẫn số thực"""
+    """Hàm ép số an toàn: hỗ trợ cả 2,768,394 lẫn 2.768.394 lẫn số thực."""
     if pd.isna(val) or val is None:
         return 0.0
     if isinstance(val, (int, float, np.integer, np.floating)):
+        if np.isnan(val) or np.isinf(val):
+            return 0.0
         return float(val)
     s = str(val).replace('đ', '').replace('₫', '').replace(' ', '').strip()
     if not s or s.lower() in ['nan', 'none', 'nat', '-']:
+        return 0.0
+    if re.match(r'^\d+(\.\d+)?[eE][+-]?\d+$', s):
         return 0.0
     if '.' in s and ',' not in s:
         parts = s.split('.')
@@ -326,20 +330,44 @@ def clean_num_bh(val):
     else:
         s = s.replace(',', '')
     try:
-        return float(s)
+        num = float(s)
+        return 0.0 if (np.isnan(num) or np.isinf(num)) else num
     except Exception:
         return 0.0
 
+def is_datetime_like_sl(s):
+    return bool(re.search(r'(1899|1900|1970)|\d{1,2}/\d{1,2}/\d{2,4}|T\d{2}:\d{2}', s))
+
+def lam_sach_cot_sl_gsheet(series_s):
+    def _one(v):
+        if pd.isna(v) or v is None:
+            return 0.0
+        s = str(v).strip()
+        if not s or is_datetime_like_sl(s):
+            return 0.0
+        return clean_num_bh(s)
+    return series_s.apply(_one)
+
 def format_sl_gio(val):
-    if pd.isna(val) or val is None or str(val).strip() == "":
-        return ""
-    try:
-        num = float(val)
-        if num.is_integer():
-            return f"{int(num)}"
-        return f"{num:.2f}".rstrip('0').rstrip('.')
-    except Exception:
-        return str(val)
+    """Chỉ định dạng số lượng / giờ công (KHÔNG bao giờ gọi pd.to_datetime)."""
+    if pd.isna(val) or val is None:
+        return "0"
+    s = str(val).strip()
+    if not s or s.lower() in ['nan', 'none', 'nat', '-'] or is_datetime_like_sl(s):
+        return "0"
+    num = clean_num_bh(s)
+    if num == 0 and not re.match(r'^0([.,]0+)?$', s):
+        return "0"
+    if float(num).is_integer():
+        return f"{int(num)}"
+    return f"{num:.2f}".rstrip('0').rstrip('.')
+
+def format_sl_co_don_vi(val, loai_sp=""):
+    sl_txt = format_sl_gio(val)
+    loai_l = str(loai_sp or "").lower()
+    if "công" in loai_l or "labor" in loai_l:
+        return f"{sl_txt} giờ"
+    return f"{sl_txt} SL"
 
 def format_vnd(val):
     try:
@@ -348,7 +376,6 @@ def format_vnd(val):
         return "0 đ"
 
 def chuan_hoa_ky_thang(val):
-    """Chuẩn hóa mọi định dạng 'Tháng 9/26', 'Tháng 9/2026', 'Tháng 09/26' -> 'Tháng 09/26' và xóa dấu | thừa"""
     if pd.isna(val) or val is None:
         return ""
     s = str(val).strip()
@@ -367,7 +394,6 @@ def chuan_hoa_ky_thang(val):
     return " | ".join(dict.fromkeys(parts))
 
 def lay_khoang_ngay_ky_phe_duyet(wcs_ky_str):
-    """Từ chuỗi 'Tháng 09/26' hoặc 'Kỳ Tháng 09/2026' -> trả về khoảng ngày chu kỳ 23-22"""
     if pd.isna(wcs_ky_str) or not str(wcs_ky_str).strip():
         return ""
     s = str(wcs_ky_str).strip()
@@ -385,7 +411,6 @@ def lay_khoang_ngay_ky_phe_duyet(wcs_ky_str):
         nam = int(yy_str)
         if nam < 100:
             nam += 2000
-
         if (nam, thang) in seen:
             continue
         seen.add((nam, thang))
@@ -395,11 +420,7 @@ def lay_khoang_ngay_ky_phe_duyet(wcs_ky_str):
         else:
             thang_truoc, nam_truoc = thang - 1, nam
 
-        if nam == 2026 and thang == 9:
-            ngay_bd = "29/08/2026"
-        else:
-            ngay_bd = f"23/{thang_truoc:02d}/{nam_truoc}"
-
+        ngay_bd = "29/08/2026" if (nam == 2026 and thang == 9) else f"23/{thang_truoc:02d}/{nam_truoc}"
         ngay_kt = f"22/{thang:02d}/{nam}"
         khoang_ngay_list.append(f"{ngay_bd} – {ngay_kt}")
 
@@ -421,7 +442,6 @@ def la_dong_khong_claim(r):
     return False
 
 def gop_wcs_khac_nhau(series_val, max_khac_nhau=3, an_khi_giong_nhau=False):
-    """Chỉ hiển thị 2-3 WCS khi khác nhau; nếu giống nhau thì ẩn (khi an_khi_giong_nhau=True) hoặc trả 1 giá trị."""
     ma_list = []
     for v in series_val:
         if pd.isna(v):
@@ -453,6 +473,44 @@ def to_excel_download(df_in):
     except Exception:
         return df_in.to_csv(index=False).encode('utf-8-sig'), "text/csv", ".csv"
 
+def parse_ngay_vf_chuan(val):
+    """Đọc ngày giờ chuẩn Việt Nam (dd/mm/yyyy), loại bỏ mốc 1899/1970 lỗi."""
+    if pd.isna(val) or val is None:
+        return pd.NaT
+    if isinstance(val, (pd.Timestamp, np.datetime64)):
+        dt = pd.to_datetime(val, errors='coerce')
+        return pd.NaT if (pd.isna(dt) or dt.year <= 1970) else dt
+    s = str(val).strip()
+    if not s or s.lower() in ['nan', 'none', 'nat', 'chưa duyệt', '-']:
+        return pd.NaT
+
+    m_hm_dmy = re.match(r'^(\d{1,2}:\d{2}(?::\d{2})?)\s+(\d{1,2})/(\d{1,2})/(\d{4})$', s)
+    if m_hm_dmy:
+        gio, d, mo, y = m_hm_dmy.group(1), int(m_hm_dmy.group(2)), int(m_hm_dmy.group(3)), int(m_hm_dmy.group(4))
+        if d <= 12 and mo > 12:
+            d, mo = mo, d
+        dt = pd.to_datetime(f"{y:04d}-{mo:02d}-{d:02d} {gio}", errors='coerce')
+        return pd.NaT if (pd.isna(dt) or dt.year <= 1970) else dt
+
+    m_ymd = re.match(r'^(\d{4})[/-](\d{1,2})[/-](\d{1,2})(?:\s+(.*))?$', s)
+    if m_ymd:
+        y, mo, d = int(m_ymd.group(1)), int(m_ymd.group(2)), int(m_ymd.group(3))
+        gio = (m_ymd.group(4) or "00:00").strip()
+        dt = pd.to_datetime(f"{y:04d}-{mo:02d}-{d:02d} {gio}", errors='coerce')
+        return pd.NaT if (pd.isna(dt) or dt.year <= 1970) else dt
+
+    m_dmy = re.match(r'^(\d{1,2})[/-](\d{1,2})[/-](\d{4})(?:\s+(.*))?$', s)
+    if m_dmy:
+        d, mo, y = int(m_dmy.group(1)), int(m_dmy.group(2)), int(m_dmy.group(3))
+        gio = (m_dmy.group(4) or "00:00").strip()
+        if d <= 12 and mo > 12:
+            d, mo = mo, d
+        dt = pd.to_datetime(f"{y:04d}-{mo:02d}-{d:02d} {gio}", errors='coerce')
+        return pd.NaT if (pd.isna(dt) or dt.year <= 1970) else dt
+
+    dt = pd.to_datetime(s, errors='coerce', dayfirst=True)
+    return pd.NaT if (pd.isna(dt) or dt.year <= 1970) else dt
+
 def kiem_tra_sau_29082026_bh(lsc_str, ngay_str=""):
     m = re.search(r'WO-(\d{6})-', str(lsc_str).upper())
     if m:
@@ -466,63 +524,36 @@ def kiem_tra_sau_29082026_bh(lsc_str, ngay_str=""):
             return dt >= pd.Timestamp("2026-08-29")
     return True
 
-def parse_ngay_vf_chuan(val):
-    """Đọc ngày giờ chuẩn Việt Nam (dd/mm/yyyy), hỗ trợ cả 'HH:MM DD/MM/YYYY' từ Cổng VinFast."""
-    if pd.isna(val) or val is None:
-        return pd.NaT
-    if isinstance(val, (pd.Timestamp, np.datetime64)):
-        return pd.to_datetime(val, errors='coerce')
-    s = str(val).strip()
-    if not s or s.lower() in ['nan', 'none', 'nat', 'chưa duyệt', '-']:
-        return pd.NaT
-
-    # Dạng "14:13 09/12/2026"
-    m_hm_dmy = re.match(r'^(\d{1,2}:\d{2}(?::\d{2})?)\s+(\d{1,2})/(\d{1,2})/(\d{4})$', s)
-    if m_hm_dmy:
-        gio, d, mo, y = m_hm_dmy.group(1), int(m_hm_dmy.group(2)), int(m_hm_dmy.group(3)), int(m_hm_dmy.group(4))
-        if d <= 12 and mo > 12:
-            d, mo = mo, d
-        return pd.to_datetime(f"{y:04d}-{mo:02d}-{d:02d} {gio}", errors='coerce')
-
-    # Dạng "YYYY-MM-DD HH:MM" hoặc "YYYY/MM/DD"
-    m_ymd = re.match(r'^(\d{4})[/-](\d{1,2})[/-](\d{1,2})(?:\s+(.*))?$', s)
-    if m_ymd:
-        y, mo, d = int(m_ymd.group(1)), int(m_ymd.group(2)), int(m_ymd.group(3))
-        gio = (m_ymd.group(4) or "00:00").strip()
-        return pd.to_datetime(f"{y:04d}-{mo:02d}-{d:02d} {gio}", errors='coerce')
-
-    # Dạng "DD/MM/YYYY HH:MM" hoặc "DD/MM/YYYY"
-    m_dmy = re.match(r'^(\d{1,2})[/-](\d{1,2})[/-](\d{4})(?:\s+(.*))?$', s)
-    if m_dmy:
-        d, mo, y = int(m_dmy.group(1)), int(m_dmy.group(2)), int(m_dmy.group(3))
-        gio = (m_dmy.group(4) or "00:00").strip()
-        if d <= 12 and mo > 12:
-            d, mo = mo, d
-        return pd.to_datetime(f"{y:04d}-{mo:02d}-{d:02d} {gio}", errors='coerce')
-
-    return pd.to_datetime(s, errors='coerce', dayfirst=True)
-
-def parse_ngay_linh_hoat(val, dayfirst=True):
-    return parse_ngay_vf_chuan(val)
-
-def format_ngay_gio_24h(val, dayfirst=True):
-    """Chuẩn hóa mọi chuỗi ngày giờ về dd/mm/yyyy HH:MM (24 giờ)."""
+def format_ngay_gio_24h(val):
     dt = parse_ngay_vf_chuan(val)
     if pd.isna(dt):
         return ""
     return dt.strftime('%d/%m/%Y %H:%M')
 
 def tinh_ky_quyet_toan_bh(ngay_val):
-    dt = parse_ngay_vf_chuan(ngay_val)
+    if pd.isna(ngay_val):
+        return "Chưa duyệt"
+    s = str(ngay_val).strip()
+    if not s or s.lower() in ['nan', 'none', 'nat', 'chưa duyệt', '-']:
+        return "Chưa duyệt"
+
+    m = re.search(r'(\d{1,2})/(\d{1,2})/(\d{4})', s)
+    if m:
+        d, mo, y = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        if d <= 12 and mo > 12:
+            d, mo = mo, d
+        dt = pd.Timestamp(year=y, month=mo, day=d)
+    else:
+        dt = parse_ngay_vf_chuan(s)
+
     if pd.isna(dt) or dt < pd.Timestamp("2026-08-29"):
         return "Chưa duyệt"
+
     if dt.day <= 22:
         thang, nam = dt.month, dt.year
     else:
-        if dt.month == 12:
-            thang, nam = 1, dt.year + 1
-        else:
-            thang, nam = dt.month + 1, dt.year
+        thang, nam = (1, dt.year + 1) if dt.month == 12 else (dt.month + 1, dt.year)
+
     if nam < 2026 or (nam == 2026 and thang < 9):
         thang, nam = 9, 2026
     return f"Kỳ Tháng {thang:02d}/{nam}"
@@ -539,7 +570,7 @@ def xoa_sach_emoji(val):
     s = str(val)
     if s.strip().lower() in ['nan', 'none', 'nat']:
         return ""
-    return re.sub(r'[🔴🔵🟢⚪⏳⌛🚨💡🛠️🧾📋🔄🔎📌🚗🚕❌⚠️✅🔻↳]', '', s).strip()
+    return re.sub(r'[🔴🔵🟢⚪⏳⌛🚨💡🛠️🧾📋🔄🔎📌🚗🚕❌⚠️✅🔻↳🗑️]', '', s).strip()
 
 def quy_doi_trang_thai_co_dinh(nhan_raw):
     s = str(nhan_raw or "").lower()
@@ -569,16 +600,17 @@ def xep_hang_uu_tien_dxbh(tt_str):
         return 4
     return 2
 
-def chuan_hoa_cot_hd(df_in):
-    """Đảm bảo 2 cột 'Số HĐ' và 'Ngày HĐ' luôn tồn tại chuẩn tên và sạch dữ liệu"""
+def chuan_hoa_cot_text(df_in):
     if df_in is None or df_in.empty:
         return df_in
     df_out = df_in.copy()
+    col_bs_raw = next((c for c in df_out.columns if 'biển số' in c.lower()), None)
+    if col_bs_raw:
+        df_out['Biển số'] = df_out[col_bs_raw].apply(clean_text_strict)
     col_shd_raw = next((c for c in df_out.columns if any(k in c.lower() for k in ['số hđ', 'số hd', 'số hóa đơn'])), None)
     col_nhd_raw = next((c for c in df_out.columns if any(k in c.lower() for k in ['ngày hđ', 'ngày hd', 'ngày hóa đơn'])), None)
-
-    df_out['Số HĐ'] = df_out[col_shd_raw].apply(clean_hd_val) if col_shd_raw else ""
-    df_out['Ngày HĐ'] = df_out[col_nhd_raw].apply(clean_hd_val) if col_nhd_raw else ""
+    df_out['Số HĐ'] = df_out[col_shd_raw].apply(clean_text_strict) if col_shd_raw else ""
+    df_out['Ngày HĐ'] = df_out[col_nhd_raw].apply(clean_text_strict) if col_nhd_raw else ""
     return df_out
 
 def gop_cong_don_chi_tiet_bh(df_cu, df_moi, col_lsc, col_mavt, col_dx=""):
@@ -587,13 +619,10 @@ def gop_cong_don_chi_tiet_bh(df_cu, df_moi, col_lsc, col_mavt, col_dx=""):
     if df_moi is None or df_moi.empty:
         return df_cu.copy()
 
-    df_old = df_cu.copy()
-    df_new = df_moi.copy()
-
+    df_old = chuan_hoa_cot_text(df_cu.copy())
+    df_new = chuan_hoa_cot_text(df_moi.copy())
     df_old.columns = [str(c).strip() for c in df_old.columns]
     df_new.columns = [str(c).strip() for c in df_new.columns]
-
-    df_old = chuan_hoa_cot_hd(df_old)
 
     def tao_khoa_cap(df_in):
         c_lsc = next((c for c in df_in.columns if 'lệnh sửa chữa' in c.lower() or c == col_lsc), None)
@@ -610,15 +639,14 @@ def gop_cong_don_chi_tiet_bh(df_cu, df_moi, col_lsc, col_mavt, col_dx=""):
 
     for col_giu in ['Số HĐ', 'Ngày HĐ']:
         if col_giu in df_old.columns:
-            df_old_hd = df_old[df_old[col_giu].apply(clean_hd_val) != ''].copy()
-            map_giu_full = df_old_hd.drop_duplicates(subset=['_key'], keep='last').set_index('_key')[col_giu].apply(clean_hd_val).to_dict()
-            map_giu_pair = df_old_hd.drop_duplicates(subset=['_key_pair'], keep='last').set_index('_key_pair')[col_giu].apply(clean_hd_val).to_dict()
-
+            df_old_hd = df_old[df_old[col_giu].apply(clean_text_strict) != ''].copy()
+            map_giu_full = df_old_hd.drop_duplicates(subset=['_key'], keep='last').set_index('_key')[col_giu].apply(clean_text_strict).to_dict()
+            map_giu_pair = df_old_hd.drop_duplicates(subset=['_key_pair'], keep='last').set_index('_key_pair')[col_giu].apply(clean_text_strict).to_dict()
             if col_giu not in df_new.columns:
                 df_new[col_giu] = ""
             df_new[col_giu] = df_new.apply(
-                lambda r: clean_hd_val(r.get(col_giu, ''))
-                if clean_hd_val(r.get(col_giu, '')) != ''
+                lambda r: clean_text_strict(r.get(col_giu, ''))
+                if clean_text_strict(r.get(col_giu, '')) != ''
                 else (map_giu_full.get(r['_key']) or map_giu_pair.get(r['_key_pair'], '')),
                 axis=1
             )
@@ -626,7 +654,7 @@ def gop_cong_don_chi_tiet_bh(df_cu, df_moi, col_lsc, col_mavt, col_dx=""):
     for col_wcs_num in ['Tien_WCS', 'SL_WCS']:
         if col_wcs_num in df_old.columns:
             df_old_num = df_old.copy()
-            df_old_num[col_wcs_num] = df_old_num[col_wcs_num].apply(clean_num_bh)
+            df_old_num[col_wcs_num] = lam_sach_cot_sl_gsheet(df_old_num[col_wcs_num]) if col_wcs_num == 'SL_WCS' else df_old_num[col_wcs_num].apply(clean_num_bh)
             map_wcs_old = df_old_num[df_old_num[col_wcs_num] > 0].drop_duplicates(subset=['_key_pair'], keep='last').set_index('_key_pair')[col_wcs_num].to_dict()
             if col_wcs_num not in df_new.columns:
                 df_new[col_wcs_num] = 0.0
@@ -639,6 +667,7 @@ def gop_cong_don_chi_tiet_bh(df_cu, df_moi, col_lsc, col_mavt, col_dx=""):
         bo_qua_keys = set(df_old[df_old['Nhãn Trạng Thái'].astype(str).str.lower().str.contains('bỏ qua', na=False)]['_key_pair'])
         if bo_qua_keys and 'Nhãn Trạng Thái' in df_new.columns:
             df_new.loc[df_new['_key_pair'].isin(bo_qua_keys), 'Nhãn Trạng Thái'] = 'BỎ QUA (Không theo dõi)'
+            df_new.loc[df_new['_key_pair'].isin(bo_qua_keys), 'WCS Số Kỳ Cụ Thể'] = ''
 
     new_pairs_set = set(df_new['_key_pair'])
     df_old_keep = df_old[~df_old['_key_pair'].isin(new_pairs_set)].copy()
@@ -651,7 +680,7 @@ def gop_cong_don_chi_tiet_bh(df_cu, df_moi, col_lsc, col_mavt, col_dx=""):
     return df_gop[all_cols]
 
 def luu_gsheet_bao_hanh_an_toan(df_target, cong_don=False, col_lsc='Lệnh sửa chữa', col_mavt='Mã sản phẩm', col_dx=''):
-    df_save = df_target.copy()
+    df_save = chuan_hoa_cot_text(df_target.copy())
     if cong_don:
         try:
             df_cu = conn.read(worksheet="ChiTiet_BaoHanh", ttl=0)
@@ -659,9 +688,13 @@ def luu_gsheet_bao_hanh_an_toan(df_target, cong_don=False, col_lsc='Lệnh sửa
             df_cu = pd.DataFrame()
         df_save = gop_cong_don_chi_tiet_bh(df_cu, df_save, col_lsc=col_lsc, col_mavt=col_mavt, col_dx=col_dx)
 
-    cols_bo_qua = ['lsc_norm', 'mavt_norm', 'is_PDI', '_key', '_key_pair', '_dx_norm', 'Trạng Thái Chuẩn', 'Ngày Kỳ Phê Duyệt']
+    cols_bo_qua = ['lsc_norm', 'mavt_norm', 'is_PDI', '_key', '_key_pair', '_dx_norm', 'Trạng Thái Chuẩn', 'Ngày Kỳ Phê Duyệt', 'Ghi chú kiểm soát', 'Nguồn nhãn']
     df_save = df_save.drop(columns=[c for c in cols_bo_qua if c in df_save.columns])
-    for c_num in ['SL_DMS', 'SL_WCS', 'Tiền xưởng (DMS)', 'Tien_DXBH', 'Tien_WCS']:
+    if 'SL_DMS' in df_save.columns:
+        df_save['SL_DMS'] = lam_sach_cot_sl_gsheet(df_save['SL_DMS'])
+    if 'SL_WCS' in df_save.columns:
+        df_save['SL_WCS'] = lam_sach_cot_sl_gsheet(df_save['SL_WCS'])
+    for c_num in ['Tiền xưởng (DMS)', 'Tien_DXBH', 'Tien_WCS']:
         if c_num in df_save.columns:
             df_save[c_num] = pd.to_numeric(df_save[c_num].apply(clean_num_bh), errors='coerce').fillna(0.0)
     if 'WCS Số Kỳ Cụ Thể' in df_save.columns:
@@ -673,40 +706,21 @@ def luu_gsheet_bao_hanh_an_toan(df_target, cong_don=False, col_lsc='Lệnh sửa
     conn.update(worksheet="ChiTiet_BaoHanh", data=df_save)
     return df_save
 
-def to_mau_trang_thai(val):
-    s = str(val).lower()
-    if any(k in s for k in ['bỏ qua', 'không duyệt', 'từ chối', 'không claim']):
-        return 'background-color: #F1F5F9; color: #475569; font-weight: 600;'
-    if any(k in s for k in ['trả về', 'trả lại', 'chưa upload', 'chưa đề xuất', 'chưa tạo đề xuất', 'chưa up']):
-        return 'background-color: #FEE2E2; color: #B91C1C; font-weight: 700;'
-    if any(k in s for k in ['chờ', 'hậu kiểm', 'chưa duyệt']):
-        return 'background-color: #DBEAFE; color: #1D4ED8; font-weight: 600;'
-    if any(k in s for k in ['đã duyệt', 'đã phê duyệt', 'duyệt cổng']):
-        return 'background-color: #DCFCE7; color: #15803D; font-weight: 700;'
-    return ''
-
-def style_bac_thang(row):
-    if str(row.get('Phân loại', '')) == 'Lệnh tổng':
-        return ['background-color: #FEF3C7; color: #0F172A; font-weight: 700;' for _ in row]
-    styles = ['background-color: #FFFFFF; color: #475569;' for _ in row]
-    if 'Trạng thái' in row.index:
-        idx_tt = list(row.index).index('Trạng thái')
-        st_css = to_mau_trang_thai(row['Trạng thái'])
-        if st_css:
-            styles[idx_tt] = st_css
-    return styles
-
 if "ds_bo_qua" not in st.session_state:
     st.session_state.ds_bo_qua = set()
+if "ds_bo_qua_pair" not in st.session_state:
+    st.session_state.ds_bo_qua_pair = set()
 
-@st.cache_data(ttl=15)
+@st.cache_data(ttl=60)
 def lay_du_lieu_master_data():
     try:
-        df_m = conn.read(worksheet="MasterData", ttl=15)
+        df_m = conn.read(worksheet="MasterData", ttl=60)
         if df_m is not None and not df_m.empty:
             df_m.columns = [str(c).strip() for c in df_m.columns]
             col_lsc = next((c for c in df_m.columns if any(k in c.lower() for k in ['lệnh sửa chữa', 'lsc', 'wo'])), 'Số lệnh sửa chữa')
             df_m['lsc_norm'] = df_m[col_lsc].apply(norm_lsc_key)
+            if 'Biển số' in df_m.columns:
+                df_m['Biển số'] = df_m['Biển số'].apply(clean_text_strict)
             return df_m
     except Exception:
         pass
@@ -723,20 +737,17 @@ if not df_master_ref.empty and 'lsc_norm' in df_master_ref.columns:
         pdbh_m = str(r_m.get('Phê duyệt bảo hành', '')).strip()
         wcs_m = str(r_m.get('Bảng kê (WCS)', '')).strip()
         ky_m = chuan_hoa_ky_thang(r_m.get('Kỳ phê duyệt', ''))
-        muc_do_m = str(r_m.get('Mức độ phê duyệt', '')).strip()
         tien_bh_m = clean_num_bh(r_m.get('BH hãng thanh toán', 0))
         master_bh_lookup[k_m] = {
             'pdbh': '' if pdbh_m.lower() in ['nan', 'none'] else pdbh_m,
             'wcs': '' if wcs_m.lower() in ['nan', 'none'] else wcs_m,
             'ky': '' if ky_m.lower() in ['nan', 'none'] else ky_m,
-            'muc_do': '' if muc_do_m.lower() in ['nan', 'none'] else muc_do_m,
             'tien_bh': tien_bh_m
         }
 
 def ap_dung_dong_bo_tu_master(df_target):
     if df_target is None or df_target.empty or not master_bh_lookup:
         return df_target
-
     df_out = df_target.copy()
     if 'WCS Số Kỳ Cụ Thể' in df_out.columns:
         df_out['WCS Số Kỳ Cụ Thể'] = df_out['WCS Số Kỳ Cụ Thể'].apply(chuan_hoa_ky_thang)
@@ -745,12 +756,10 @@ def ap_dung_dong_bo_tu_master(df_target):
         if la_dong_khong_claim(r):
             df_out.at[idx, 'WCS Số Kỳ Cụ Thể'] = ""
             continue
-
         k_norm = r.get('lsc_norm', '')
         info_m = master_bh_lookup.get(k_norm)
         if not info_m:
             continue
-
         wcs_m = info_m['wcs']
         ky_m = chuan_hoa_ky_thang(info_m['ky'])
         pdbh_m = info_m['pdbh']
@@ -765,24 +774,15 @@ def ap_dung_dong_bo_tu_master(df_target):
                     df_out.at[idx, 'WCS Số Kỳ Cụ Thể'] = f"Bảng kê {wcs_m}"
                 elif ky_m:
                     df_out.at[idx, 'WCS Số Kỳ Cụ Thể'] = f"Đã duyệt ({ky_m})"
-
             if not any(k in cur_nhan.lower() for k in ['bỏ qua', 'từ chối', 'không duyệt', 'không claim']):
                 if clean_num_bh(r.get('Tien_WCS', 0)) > 0:
-                    df_out.at[idx, 'Nhãn Trạng Thái'] = "🟢 ĐÃ DUYỆT (Chốt Bảng Kê WCS)"
+                    df_out.at[idx, 'Nhãn Trạng Thái'] = "ĐÃ DUYỆT (Chốt Bảng Kê WCS)"
                 elif wcs_m:
-                    df_out.at[idx, 'Nhãn Trạng Thái'] = f"🟢 ĐÃ DUYỆT ({wcs_m})"
+                    df_out.at[idx, 'Nhãn Trạng Thái'] = f"ĐÃ DUYỆT ({wcs_m})"
                 else:
-                    df_out.at[idx, 'Nhãn Trạng Thái'] = "🟢 ĐÃ DUYỆT (MasterData)"
+                    df_out.at[idx, 'Nhãn Trạng Thái'] = "ĐÃ DUYỆT (MasterData)"
         elif pdbh_m == 'Từ chối':
-            df_out.at[idx, 'Nhãn Trạng Thái'] = "⚪ TỪ CHỐI (MasterData)"
-
-        ngay_hien_tai = str(r.get('Ngày_Duyệt_Format', '')).strip()
-        if ngay_hien_tai.lower() in ['nan', 'none', 'nat', '', 'chưa duyệt']:
-            if wcs_m or pdbh_m == 'Đã duyệt':
-                df_out.at[idx, 'Ngày_Duyệt_Format'] = f"Đã duyệt ({ky_m})" if ky_m else "Đã duyệt (WCS)"
-            else:
-                df_out.at[idx, 'Ngày_Duyệt_Format'] = 'Chưa duyệt'
-
+            df_out.at[idx, 'Nhãn Trạng Thái'] = "TỪ CHỐI (MasterData)"
     return df_out
 
 # ==============================================================================
@@ -802,7 +802,7 @@ st.markdown(f"""
 """, unsafe_allow_html=True)
 
 # ==============================================================================
-# SIDEBAR: NẠP DỮ LIỆU ĐỐI SOÁT
+# SIDEBAR
 # ==============================================================================
 with st.sidebar:
     st.markdown("### 📥 Nạp Tệp Đối Soát")
@@ -818,6 +818,7 @@ with st.sidebar:
     st.divider()
     if st.button("🔄 Làm mới dữ liệu từ Google Sheets", use_container_width=True):
         st.cache_data.clear()
+        st.session_state.pop("gsheet_bh_cache_df", None)
         st.rerun()
 
 # ==============================================================================
@@ -874,7 +875,7 @@ if up_bh_ct and up_bh_dx:
         col_b_ct_tien_pt = next((c for c in df_b_w.columns if 'tiền phụ tùng' in c.lower()), 'Tổng tiền phụ tùng')
         col_b_ct_tien_nc = next((c for c in df_b_w.columns if 'tiền nhân công' in c.lower()), 'Tổng tiền nhân công')
 
-        df_b_w['SL_DMS'] = df_b_w[col_b_ct_sl].apply(clean_num_bh)
+        df_b_w['SL_DMS'] = lam_sach_cot_sl_gsheet(df_b_w[col_b_ct_sl])
         df_b_w['TienCong_DMS'] = df_b_w[col_b_ct_tien_nc].apply(clean_num_bh)
         df_b_w['Tiền xưởng (DMS)'] = df_b_w.apply(
             lambda r: clean_num_bh(r.get(col_b_ct_tien_pt, 0)) if clean_num_bh(r.get(col_b_ct_tien_pt, 0)) > 0 else clean_num_bh(r.get(col_b_ct_tien_nc, 0)), axis=1
@@ -894,7 +895,7 @@ if up_bh_ct and up_bh_dx:
         if col_b_dx_ngay_pd not in df_b_dx.columns:
             df_b_dx[col_b_dx_ngay_pd] = ""
 
-        df_b_dx['SL_DXBH'] = df_b_dx[col_b_dx_sl].apply(clean_num_bh) if col_b_dx_sl in df_b_dx.columns else 0.0
+        df_b_dx['SL_DXBH'] = lam_sach_cot_sl_gsheet(df_b_dx[col_b_dx_sl]) if col_b_dx_sl in df_b_dx.columns else 0.0
         df_b_dx['Tien_DXBH'] = df_b_dx[col_b_dx_tien].apply(clean_num_bh) if col_b_dx_tien in df_b_dx.columns else 0.0
         df_b_dx['Kỳ_Tính_Toán_DXBH'] = df_b_dx[col_b_dx_ngay_pd].apply(tinh_ky_quyet_toan_bh)
         df_b_dx['Ngày_Duyệt_Format'] = df_b_dx[col_b_dx_ngay_pd].apply(format_ngay_duyet_an_toan)
@@ -924,7 +925,7 @@ if up_bh_ct and up_bh_dx:
             if up_bh_wcs.name.lower().endswith(('.xlsx', '.xls')):
                 xls_w = pd.ExcelFile(io.BytesIO(up_bh_wcs.getvalue()))
                 sheet_w_target = 'Chi tiết_Đối soát' if 'Chi tiết_Đối soát' in xls_w.sheet_names else xls_w.sheet_names[0]
-                df_b_wcs_raw = pd.read_excel(xls_w, sheet_name=sheet_w_target)
+                df_b_wcs_raw = pd.read_excel(xls_w, sheet_name=sheet_w_target, dtype=str)
             else:
                 df_b_wcs_raw = doc_file_linh_hoat(up_bh_wcs)
             df_b_wcs_raw.columns = [str(c).strip() for c in df_b_wcs_raw.columns]
@@ -937,7 +938,7 @@ if up_bh_ct and up_bh_dx:
 
             df_b_wcs_raw['lsc_norm'] = df_b_wcs_raw[col_wcs_wo].apply(norm_lsc_key)
             df_b_wcs_raw['mavt_norm'] = df_b_wcs_raw[col_wcs_mat].apply(norm_lsc_key)
-            df_b_wcs_raw['SL_WCS'] = df_b_wcs_raw[col_wcs_sl].apply(clean_num_bh) if col_wcs_sl in df_b_wcs_raw.columns else 0.0
+            df_b_wcs_raw['SL_WCS'] = lam_sach_cot_sl_gsheet(df_b_wcs_raw[col_wcs_sl]) if col_wcs_sl in df_b_wcs_raw.columns else 0.0
             df_b_wcs_raw['Tien_WCS'] = df_b_wcs_raw[col_wcs_amt].apply(clean_num_bh) if col_wcs_amt in df_b_wcs_raw.columns else 0.0
 
             def parse_ten_bang_ke(val_bk):
@@ -972,13 +973,13 @@ if up_bh_ct and up_bh_dx:
 
         if not df_b_db.empty:
             df_b_db_info = df_b_db[['lsc_norm'] + [c for c in [col_b_bs, col_b_cv, col_b_tg, col_b_sk] if c in df_b_db.columns]].drop_duplicates(subset=['lsc_norm']).copy()
-            if 'Biển số' not in df_b_merged.columns and col_b_bs in df_b_db_info.columns:
-                df_b_merged['Biển số'] = df_b_merged['lsc_norm'].map(df_b_db_info.set_index('lsc_norm')[col_b_bs].to_dict()).fillna('')
-            if 'Cố vấn dịch vụ' not in df_b_merged.columns and col_b_cv in df_b_db_info.columns:
+            if col_b_bs in df_b_db_info.columns:
+                df_b_merged['Biển số'] = df_b_merged['lsc_norm'].map(df_b_db_info.set_index('lsc_norm')[col_b_bs].apply(clean_text_strict).to_dict()).fillna('')
+            if col_b_cv in df_b_db_info.columns:
                 df_b_merged['Cố vấn dịch vụ'] = df_b_merged['lsc_norm'].map(df_b_db_info.set_index('lsc_norm')[col_b_cv].to_dict()).fillna('')
-            if 'Thời gian đóng LSC' not in df_b_merged.columns and col_b_tg in df_b_db_info.columns:
+            if col_b_tg in df_b_db_info.columns:
                 df_b_merged['Thời gian đóng LSC'] = df_b_merged['lsc_norm'].map(df_b_db_info.set_index('lsc_norm')[col_b_tg].to_dict()).fillna('')
-            if 'Số khung' not in df_b_merged.columns and col_b_sk in df_b_db_info.columns:
+            if col_b_sk in df_b_db_info.columns:
                 df_b_merged['Số khung'] = df_b_merged['lsc_norm'].map(df_b_db_info.set_index('lsc_norm')[col_b_sk].to_dict()).fillna('')
 
         for col_extra in ['Biển số', 'Cố vấn dịch vụ', 'Thời gian đóng LSC', 'Số khung']:
@@ -989,36 +990,37 @@ if up_bh_ct and up_bh_dx:
 
         def gan_nhan_chuyen_sau_bh(r):
             lsc = r.get('lsc_norm')
-            if lsc in st.session_state.ds_bo_qua:
-                return "⚪ BỎ QUA"
+            mavt = r.get('mavt_norm')
+            if lsc in st.session_state.ds_bo_qua or (lsc, mavt) in st.session_state.ds_bo_qua_pair:
+                return "BỎ QUA (Không theo dõi)"
             tt_dx = str(r.get(col_b_dx_tt, '')).strip()
             tt_lower = tt_dx.lower()
             if any(k in tt_lower for k in ['không duyệt', 'từ chối', 'bỏ qua']):
-                return f"⚪ {tt_dx.upper()}"
+                return f"TỪ CHỐI ({tt_dx.upper()})"
             if 'huỷ' in tt_lower or 'hủy' in tt_lower:
-                return "🔴 CHƯA UP ĐỀ XUẤT BẢO HÀNH (Bản cũ đã hủy)"
+                return "CHƯA UP ĐỀ XUẤT BẢO HÀNH (Bản cũ đã hủy)"
             if pd.isna(r.get(col_b_dx_so_dx)) or not str(r.get(col_b_dx_so_dx)).strip():
                 if lsc in ro_da_tung_claim_set:
-                    return "⚪ KHÔNG CLAIM (Xưởng tự chịu)"
-                return "🔴 CHƯA UP ĐỀ XUẤT BẢO HÀNH"
+                    return "KHÔNG CLAIM (Xưởng tự chịu)"
+                return "CHƯA UP ĐỀ XUẤT BẢO HÀNH"
             if 'trả về' in tt_lower or 'trả lại' in tt_lower:
-                return f"🔴 {tt_dx.upper()}"
+                return f"TRẢ LẠI ({tt_dx.upper()})"
             if clean_num_bh(r.get('Tien_WCS', 0)) > 0:
-                return "🟢 ĐÃ DUYỆT (Chốt Bảng Kê WCS)"
+                return "ĐÃ DUYỆT (Chốt Bảng Kê WCS)"
             if "cấp 3" in tt_lower and "chờ" in tt_lower:
-                return "🔵 Chờ phê duyệt cấp 3"
+                return "Chờ phê duyệt cấp 3"
             if "cấp 2" in tt_lower and "chờ" in tt_lower:
-                return "🔵 Chờ phê duyệt cấp 2"
+                return "Chờ phê duyệt cấp 2"
             if "cấp 1" in tt_lower and "chờ" in tt_lower:
-                return "🔵 Chờ phê duyệt cấp 1"
+                return "Chờ phê duyệt cấp 1"
             if "hậu kiểm" in tt_lower:
-                return "🔵 Chờ hậu kiểm"
+                return "Chờ hậu kiểm"
             if tt_lower in ["phê duyệt", "đã phê duyệt"] or ("phê duyệt" in tt_lower and "chờ" not in tt_lower):
                 ky_tinh = str(r.get('Kỳ_Tính_Toán_DXBH', 'Chưa duyệt'))
                 m_t = re.search(r'Tháng \d{1,2}/\d{4}', ky_tinh)
                 t_str = chuan_hoa_ky_thang(m_t.group(0)) if m_t else ky_tinh
-                return f"🟢 ĐÃ DUYỆT CỔNG ({t_str})"
-            return f"🔵 {tt_dx}"
+                return f"ĐÃ DUYỆT CỔNG ({t_str})"
+            return tt_dx or "Chờ duyệt"
 
         df_b_merged['Nhãn Trạng Thái'] = df_b_merged.apply(gan_nhan_chuyen_sau_bh, axis=1)
 
@@ -1052,7 +1054,7 @@ if up_bh_ct and up_bh_dx:
 
         if st.session_state.last_bh_sync_hash != current_bh_hash:
             try:
-                with st.spinner("⏳ Đang gộp cộng dồn vào kho ChiTiet_BaoHanh (giữ nguyên lịch sử cũ)..."):
+                with st.spinner("⏳ Đang gộp cộng dồn vào kho ChiTiet_BaoHanh..."):
                     cols_bh_sync = [
                         col_b_ct_lsc, 'Biển số', 'Số khung', 'Cố vấn dịch vụ', 'Trạng thái DMS', 'Thời gian đóng LSC',
                         col_b_ct_loai, col_b_ct_mavt, col_b_mota, 'SL_DMS', 'SL_WCS',
@@ -1068,11 +1070,10 @@ if up_bh_ct and up_bh_dx:
                         col_mavt=col_b_ct_mavt,
                         col_dx=col_b_dx_so_dx
                     )
-                    df_bh_active = df_sau_gop.copy()
-                    df_bh_active = chuan_hoa_cot_hd(df_bh_active)
+                    df_bh_active = chuan_hoa_cot_text(df_sau_gop.copy())
                     df_bh_active['lsc_norm'] = df_bh_active[col_b_ct_lsc].apply(norm_lsc_key)
                     df_bh_active = ap_dung_dong_bo_tu_master(df_bh_active)
-
+                    st.session_state["gsheet_bh_cache_df"] = df_bh_active.copy()
                     st.session_state.last_bh_sync_hash = current_bh_hash
                     st.toast(f"✅ Đã cộng dồn xong vào ChiTiet_BaoHanh! Tổng kho: {len(df_sau_gop)} dòng.", icon="🚀")
             except Exception as e_gs_bh:
@@ -1081,103 +1082,62 @@ if up_bh_ct and up_bh_dx:
     except Exception as e_proc_bh:
         st.error(f"❌ Có lỗi khi phân tích: {str(e_proc_bh)}")
 
-elif df_bh_active is None:
-    try:
-        with st.spinner("🔄 Đang đồng bộ dữ liệu từ ChiTiet_BaoHanh..."):
-            df_bh_from_gsheet = conn.read(worksheet="ChiTiet_BaoHanh", ttl=0)
-            if df_bh_from_gsheet is not None and not df_bh_from_gsheet.empty:
-                df_bh_active = df_bh_from_gsheet.copy()
-                df_bh_active.columns = [str(c).strip() for c in df_bh_active.columns]
-                df_bh_active = chuan_hoa_cot_hd(df_bh_active)
-                is_bh_from_gsheets = True
+if df_bh_active is None:
+    if "gsheet_bh_cache_df" in st.session_state and not st.session_state["gsheet_bh_cache_df"].empty:
+        df_bh_active = st.session_state["gsheet_bh_cache_df"].copy()
+        is_bh_from_gsheets = True
+    else:
+        try:
+            with st.spinner("🔄 Đang đồng bộ dữ liệu từ ChiTiet_BaoHanh..."):
+                df_bh_from_gsheet = conn.read(worksheet="ChiTiet_BaoHanh", ttl=60)
+                if df_bh_from_gsheet is not None and not df_bh_from_gsheet.empty:
+                    df_bh_active = chuan_hoa_cot_text(df_bh_from_gsheet.copy())
+                    df_bh_active.columns = [str(c).strip() for c in df_bh_active.columns]
+                    is_bh_from_gsheets = True
+                    st.session_state["gsheet_bh_cache_df"] = df_bh_active.copy()
+        except Exception:
+            pass
 
-                col_b_ct_lsc = next((c for c in df_bh_active.columns if 'lệnh sửa chữa' in c.lower()), 'Lệnh sửa chữa')
-                col_b_ct_mavt = next((c for c in df_bh_active.columns if 'mã sản phẩm' in c.lower() or 'mã vật tư' in c.lower()), 'Mã sản phẩm')
-                col_b_mota = next((c for c in df_bh_active.columns if 'mô tả sản phẩm' in c.lower()), 'Mô tả sản phẩm')
-                col_b_ct_loai = next((c for c in df_bh_active.columns if 'loại sản phẩm' in c.lower()), 'Loại sản phẩm')
-
-                df_bh_active['lsc_norm'] = df_bh_active[col_b_ct_lsc].apply(norm_lsc_key)
-
-                if not df_master_ref.empty and 'lsc_norm' in df_master_ref.columns:
-                    df_m_unique = df_master_ref.drop_duplicates(subset=['lsc_norm'])
-                    map_bs = df_m_unique.set_index('lsc_norm')['Biển số'].to_dict() if 'Biển số' in df_m_unique.columns else {}
-                    map_cv = df_m_unique.set_index('lsc_norm')['Cố vấn dịch vụ'].to_dict() if 'Cố vấn dịch vụ' in df_m_unique.columns else {}
-                    map_tt = df_m_unique.set_index('lsc_norm')['Trạng thái'].to_dict() if 'Trạng thái' in df_m_unique.columns else {}
-                    map_tg = df_m_unique.set_index('lsc_norm')['Thời gian đóng LSC'].to_dict() if 'Thời gian đóng LSC' in df_m_unique.columns else {}
-
-                    if 'Biển số' not in df_bh_active.columns or df_bh_active['Biển số'].dropna().empty:
-                        df_bh_active['Biển số'] = df_bh_active['lsc_norm'].map(map_bs).fillna('')
-                    if 'Cố vấn dịch vụ' not in df_bh_active.columns or df_bh_active['Cố vấn dịch vụ'].dropna().empty:
-                        df_bh_active['Cố vấn dịch vụ'] = df_bh_active['lsc_norm'].map(map_cv).fillna('')
-                    if 'Trạng thái DMS' not in df_bh_active.columns:
-                        df_bh_active['Trạng thái DMS'] = df_bh_active['lsc_norm'].map(map_tt).fillna('Đã đóng')
-                    if 'Thời gian đóng LSC' not in df_bh_active.columns:
-                        df_bh_active['Thời gian đóng LSC'] = df_bh_active['lsc_norm'].map(map_tg).fillna('')
-
-                if 'Trạng thái DMS' not in df_bh_active.columns:
-                    df_bh_active['Trạng thái DMS'] = 'Đã đóng'
-                if 'WCS Số Kỳ Cụ Thể' not in df_bh_active.columns:
-                    df_bh_active['WCS Số Kỳ Cụ Thể'] = ''
-                else:
-                    df_bh_active['WCS Số Kỳ Cụ Thể'] = df_bh_active['WCS Số Kỳ Cụ Thể'].apply(chuan_hoa_ky_thang)
-                if 'Kỳ_Tính_Toán_DXBH' not in df_bh_active.columns:
-                    col_ngay_pd_old = next((c for c in df_bh_active.columns if 'phê duyệt' in c.lower() and 'ngày' in c.lower()), None)
-                    df_bh_active['Kỳ_Tính_Toán_DXBH'] = df_bh_active[col_ngay_pd_old].apply(tinh_ky_quyet_toan_bh) if col_ngay_pd_old else 'Chưa duyệt'
-                if 'Nhãn Trạng Thái' not in df_bh_active.columns:
-                    col_tt_old = next((c for c in df_bh_active.columns if 'trạng thái' in c.lower()), None)
-                    df_bh_active['Nhãn Trạng Thái'] = df_bh_active[col_tt_old].fillna('Chưa duyệt') if col_tt_old else 'Chưa duyệt'
-                if 'Ngày_Duyệt_Format' not in df_bh_active.columns:
-                    col_ngay_pd_old = next((c for c in df_bh_active.columns if 'phê duyệt' in c.lower() and 'ngày' in c.lower()), None)
-                    df_bh_active['Ngày_Duyệt_Format'] = df_bh_active[col_ngay_pd_old].apply(format_ngay_duyet_an_toan) if col_ngay_pd_old else 'Chưa duyệt'
-                else:
-                    df_bh_active['Ngày_Duyệt_Format'] = df_bh_active['Ngày_Duyệt_Format'].fillna('Chưa duyệt').astype(str).replace(['nan', 'None', 'NaT', ''], 'Chưa duyệt')
-                if 'Tiền xưởng (DMS)' not in df_bh_active.columns:
-                    df_bh_active['Tiền xưởng (DMS)'] = 0.0
-                if 'Tien_DXBH' not in df_bh_active.columns:
-                    col_t_dx = next((c for c in df_bh_active.columns if 'claim' in c.lower() or 'tiền' in c.lower()), None)
-                    df_bh_active['Tien_DXBH'] = df_bh_active[col_t_dx].apply(clean_num_bh) if col_t_dx else 0.0
-                if 'Tien_WCS' not in df_bh_active.columns:
-                    df_bh_active['Tien_WCS'] = 0.0
-                else:
-                    df_bh_active['Tien_WCS'] = df_bh_active['Tien_WCS'].apply(clean_num_bh)
-                if 'SL_DMS' not in df_bh_active.columns:
-                    df_bh_active['SL_DMS'] = 1.0
-                if 'SL_WCS' not in df_bh_active.columns:
-                    df_bh_active['SL_WCS'] = 0.0
-                if 'TienCong_DMS' not in df_bh_active.columns:
-                    df_bh_active['TienCong_DMS'] = 0.0
-
-                df_bh_active = ap_dung_dong_bo_tu_master(df_bh_active)
-    except Exception:
-        pass
-
-with st.sidebar:
-    if df_bh_active is not None and not df_bh_active.empty:
-        nguon_txt = "File mới (đã cộng dồn)" if not is_bh_from_gsheets else "Google Sheets (ChiTiet_BaoHanh)"
-        st.success(f"📊 **Đang hoạt động:** {nguon_txt}\n\n• {df_bh_active['lsc_norm'].nunique():,} RO | {len(df_bh_active):,} hạng mục")
-
-# ==============================================================================
-# NỘI DUNG CHÍNH
-# ==============================================================================
 if df_bh_active is not None and not df_bh_active.empty:
-    df_bh_m = chuan_hoa_cot_hd(df_bh_active.copy())
+    col_b_ct_lsc = next((c for c in df_bh_active.columns if 'lệnh sửa chữa' in c.lower()), 'Lệnh sửa chữa')
+    col_b_ct_mavt = next((c for c in df_bh_active.columns if 'mã sản phẩm' in c.lower() or 'mã vật tư' in c.lower()), 'Mã sản phẩm')
+    col_b_mota = next((c for c in df_bh_active.columns if 'mô tả sản phẩm' in c.lower()), 'Mô tả sản phẩm')
+    col_b_ct_loai = next((c for c in df_bh_active.columns if 'loại sản phẩm' in c.lower()), 'Loại sản phẩm')
+    col_b_dx_so_dx = next((c for c in df_bh_active.columns if 'số đề xuất' in c.lower()), 'Số đề xuất bảo hành')
+    col_b_dx_tt = next((c for c in df_bh_active.columns if c.lower().strip() == 'trạng thái'), 'Trạng thái')
 
-    # Ép Thời gian đóng LSC & Ngày duyệt về chuẩn dd/mm/yyyy HH:MM (24 giờ)
-    if 'Thời gian đóng LSC' in df_bh_m.columns:
-        df_bh_m['Thời gian đóng LSC'] = df_bh_m['Thời gian đóng LSC'].apply(
-            lambda x: format_ngay_gio_24h(x, dayfirst=True) or str(x)
-        )
+    df_bh_m = chuan_hoa_cot_text(df_bh_active.copy())
+    df_bh_m['lsc_norm'] = df_bh_m[col_b_ct_lsc].apply(norm_lsc_key)
+    df_bh_m['mavt_norm'] = df_bh_m[col_b_ct_mavt].apply(norm_lsc_key)
 
-    if 'Ngày_Duyệt_Format' in df_bh_m.columns:
-        def _chuan_hoa_chuoi_nhieu_ngay_duyet(val):
-            s = str(val).strip()
-            if not s or s.lower() in ['nan', 'none', 'nat', 'chưa duyệt']:
-                return 'Chưa duyệt'
-            parts = [format_ngay_duyet_an_toan(p.strip()) for p in s.split(',') if p.strip()]
-            parts = [p for p in parts if p != 'Chưa duyệt']
-            return ", ".join(dict.fromkeys(parts)) if parts else 'Chưa duyệt'
+    for c_req, default_v in [
+        ('Trạng thái DMS', 'Đã đóng'),
+        ('Biển số', ''),
+        ('Cố vấn dịch vụ', ''),
+        ('Thời gian đóng LSC', ''),
+        ('WCS Số Kỳ Cụ Thể', ''),
+        ('Kỳ_Tính_Toán_DXBH', 'Chưa duyệt'),
+        ('Nhãn Trạng Thái', 'Chưa duyệt'),
+        ('Ngày_Duyệt_Format', 'Chưa duyệt'),
+        ('Tiền xưởng (DMS)', 0.0),
+        ('Tien_DXBH', 0.0),
+        ('Tien_WCS', 0.0),
+        ('SL_DMS', 0.0),
+        ('SL_WCS', 0.0),
+        ('TienCong_DMS', 0.0),
+    ]:
+        if c_req not in df_bh_m.columns:
+            df_bh_m[c_req] = default_v
 
-        df_bh_m['Ngày_Duyệt_Format'] = df_bh_m['Ngày_Duyệt_Format'].apply(_chuan_hoa_chuoi_nhieu_ngay_duyet)
+    df_bh_m['SL_DMS'] = lam_sach_cot_sl_gsheet(df_bh_m['SL_DMS'])
+    df_bh_m['SL_WCS'] = lam_sach_cot_sl_gsheet(df_bh_m['SL_WCS'])
+    df_bh_m['Thời gian đóng LSC'] = df_bh_m['Thời gian đóng LSC'].apply(format_ngay_gio_24h)
+    df_bh_m['Ngày_Duyệt_Format'] = df_bh_m['Ngày_Duyệt_Format'].apply(
+        lambda s: ", ".join(dict.fromkeys([
+            format_ngay_duyet_an_toan(p.strip()) for p in str(s).split(',')
+            if p.strip() and format_ngay_duyet_an_toan(p.strip()) != 'Chưa duyệt'
+        ])) or 'Chưa duyệt'
+    )
 
     def _cap_nhat_ky_neu_bi_sai(r):
         if la_dong_khong_claim(r):
@@ -1187,102 +1147,107 @@ if df_bh_active is not None and not df_bh_active.empty:
             return cur_wcs
         ngay_d = str(r.get('Ngày_Duyệt_Format', '')).strip()
         if ngay_d and ngay_d.lower() not in ['chưa duyệt', 'nan', 'none']:
-            first_dt = ngay_d.split(',')[0].strip()
-            ky_tinh = tinh_ky_quyet_toan_bh(first_dt)
+            ky_tinh = tinh_ky_quyet_toan_bh(ngay_d.split(',')[0].strip())
             if ky_tinh != 'Chưa duyệt':
                 m_t = re.search(r'Tháng \d{1,2}/\d{4}', ky_tinh)
                 t_str = chuan_hoa_ky_thang(m_t.group(0)) if m_t else ky_tinh
                 return f"Duyệt cổng - Chờ WCS ({t_str})"
-        if cur_wcs and cur_wcs.lower() not in ['chưa duyệt', 'nan', 'none']:
-            return re.sub(r'(?:Cổng VF|Duyệt cổng)\s*(?:-\s*Chờ WCS\s*)?\((Tháng \d{2}/\d{2})(?:\s*-\s*Chờ WCS)?\)', r'Duyệt cổng - Chờ WCS (\1)', cur_wcs)
-        return 'Chưa duyệt'
+        return cur_wcs if cur_wcs else 'Chưa duyệt'
 
     df_bh_m['WCS Số Kỳ Cụ Thể'] = df_bh_m.apply(_cap_nhat_ky_neu_bi_sai, axis=1)
     df_bh_m['Trạng Thái Chuẩn'] = df_bh_m['Nhãn Trạng Thái'].apply(quy_doi_trang_thai_co_dinh)
     df_bh_m['Ngày Kỳ Phê Duyệt'] = df_bh_m['WCS Số Kỳ Cụ Thể'].apply(lay_khoang_ngay_ky_phe_duyet)
+    df_bh_m['Nguồn nhãn'] = df_bh_m['Nhãn Trạng Thái'].apply(
+        lambda s: "Thủ công (Bỏ qua)" if "bỏ qua" in str(s).lower()
+        else ("Tự động (Không claim)" if "không claim" in str(s).lower() else "Hệ thống")
+    )
+    df_bh_m['Ghi chú kiểm soát'] = df_bh_m.apply(
+        lambda r: "Bỏ qua theo dõi" if "bỏ qua" in str(r.get('Nhãn Trạng Thái', '')).lower()
+        else ("Xưởng tự chịu (Không claim)" if "không claim" in str(r.get('Nhãn Trạng Thái', '')).lower()
+        else ("Chờ duyệt / Chưa lên WCS" if str(r.get('Ngày_Duyệt_Format', '')).strip() in ['', 'Chưa duyệt'] else "Đã có ngày duyệt")),
+        axis=1
+    )
 
-    all_wcs_codes = set()
+with st.sidebar:
+    if df_bh_active is not None and not df_bh_active.empty:
+        nguon_txt = "File mới (đã cộng dồn)" if not is_bh_from_gsheets else "Google Sheets (ChiTiet_BaoHanh)"
+        st.success(f"📊 **Đang hoạt động:** {nguon_txt}\n\n• {df_bh_m['lsc_norm'].nunique():,} RO | {len(df_bh_m):,} hạng mục")
+
+# ==============================================================================
+# NỘI DUNG CHÍNH
+# ==============================================================================
+if df_bh_active is not None and not df_bh_active.empty:
     df_wcs_hop_le = df_bh_m[~df_bh_m.apply(la_dong_khong_claim, axis=1)]
-    for val_w in df_wcs_hop_le['WCS Số Kỳ Cụ Thể'].dropna().unique():
-        for code in trich_xuat_ma_wcs(val_w):
-            all_wcs_codes.add(code)
-    sorted_wcs_codes = sorted(list(all_wcs_codes), reverse=True)
+    sorted_wcs_codes = sorted({
+        code for val_w in df_wcs_hop_le['WCS Số Kỳ Cụ Thể'].dropna().unique()
+        for code in trich_xuat_ma_wcs(val_w)
+    }, reverse=True)
 
-    # ---------------- BỘ LỌC CỐ ĐỊNH + TÌM KIẾM NHANH + LỌC WCS ----------------
     st.markdown('<div class="filter-title">🎛️ Bộ Lọc & Tìm Kiếm Nhanh</div>', unsafe_allow_html=True)
-    fl_b1, fl_b2, fl_b3, fl_b4, fl_b5 = st.columns([1.6, 1.9, 2.1, 2.4, 2.0])
+    fl_b1, fl_b2, fl_b3, fl_b4, fl_b5, fl_b6 = st.columns([1.4, 1.6, 1.8, 2.0, 1.7, 1.5])
     with fl_b1:
         list_b_tt = ["Tất cả trạng thái"] + sorted(list(df_bh_m['Trạng thái DMS'].dropna().unique()))
         sel_b_tt = st.selectbox("1. Trạng Thái LSC:", list_b_tt, index=list_b_tt.index("Đã đóng") if "Đã đóng" in list_b_tt else 0)
-
     with fl_b2:
-        ky_thuc_te_set = set()
+        ky_set = set()
         for v in list(df_bh_m['Kỳ_Tính_Toán_DXBH'].dropna().unique()) + list(df_wcs_hop_le['WCS Số Kỳ Cụ Thể'].dropna().unique()):
             m_ky = re.search(r'Tháng (\d{1,2})/(\d{2,4})', str(v))
             if m_ky:
-                thang_num = int(m_ky.group(1))
-                nam_raw = int(m_ky.group(2))
-                nam_num = 2000 + nam_raw if nam_raw < 100 else nam_raw
-                if (nam_num > 2026) or (nam_num == 2026 and thang_num >= 9):
-                    ky_thuc_te_set.add((nam_num, thang_num))
-
-        sorted_kys = sorted(list(ky_thuc_te_set), key=lambda x: (x[0], x[1]), reverse=True)
-        list_b_ky = ["Tất cả các kỳ"] + [f"Kỳ Tháng {m:02d}/{y}" for (y, m) in sorted_kys] + ["Chưa duyệt"]
+                mm = int(m_ky.group(1))
+                yy = int(m_ky.group(2))
+                yy = 2000 + yy if yy < 100 else yy
+                if (yy > 2026) or (yy == 2026 and mm >= 9):
+                    ky_set.add((yy, mm))
+        list_b_ky = ["Tất cả các kỳ"] + [f"Kỳ Tháng {m:02d}/{y}" for (y, m) in sorted(ky_set, reverse=True)] + ["Chưa duyệt"]
         sel_b_ky = st.selectbox("2. Kỳ Quyết Toán:", list_b_ky, index=0)
-
     with fl_b3:
         sel_b_wcs = st.multiselect("3. Lọc theo Bảng kê (WCS):", options=sorted_wcs_codes, default=[], placeholder="Tất cả mã WCS...")
-
     with fl_b4:
-        loc_b_nhan = st.multiselect(
-            "4. Trạng Thái Duyệt (Cố định):",
-            options=DANH_SACH_TRANG_THAI_CO_DINH,
-            default=DANH_SACH_TRANG_THAI_CO_DINH
-        )
-
+        loc_b_nhan = st.multiselect("4. Trạng Thái Duyệt (Cố định):", options=DANH_SACH_TRANG_THAI_CO_DINH, default=DANH_SACH_TRANG_THAI_CO_DINH)
     with fl_b5:
         search_kw = st.text_input("5. Tìm nhanh:", placeholder="Biển số, LSC, WCS, Tháng 09/26...")
+    with fl_b6:
+        sel_b_che_do_wcs = st.selectbox(
+            "6. Trạng thái WCS:",
+            ["Tất cả", "Duyệt cổng - Chờ WCS", "Đã có mã WCS", "Chưa có WCS (gồm chờ duyệt)"],
+            index=0,
+            key="sel_b_che_do_wcs"
+        )
 
     df_b_filtered = df_bh_m.copy()
     if sel_b_tt != "Tất cả trạng thái":
         df_b_filtered = df_b_filtered[df_b_filtered['Trạng thái DMS'] == sel_b_tt]
-
     if sel_b_ky != "Tất cả các kỳ":
         if sel_b_ky == "Chưa duyệt":
-            df_b_filtered = df_b_filtered[
-                (df_b_filtered['Kỳ_Tính_Toán_DXBH'] == "Chưa duyệt") &
-                (df_b_filtered['WCS Số Kỳ Cụ Thể'].isin(["Chưa duyệt", ""]))
-            ]
+            df_b_filtered = df_b_filtered[(df_b_filtered['Kỳ_Tính_Toán_DXBH'] == "Chưa duyệt") & (df_b_filtered['WCS Số Kỳ Cụ Thể'].isin(["Chưa duyệt", ""]))]
         else:
             m_sub = re.search(r'Tháng (\d{1,2})/(\d{4})', sel_b_ky)
             if m_sub:
-                thang_s = f"Tháng {int(m_sub.group(1)):02d}"
-                nam_4 = m_sub.group(2)
-                nam_2 = nam_4[-2:]
-                pattern_ky = f"{thang_s}/{nam_4}|{thang_s}/{nam_2}"
+                pattern_ky = f"Tháng {int(m_sub.group(1)):02d}/{m_sub.group(2)}|Tháng {int(m_sub.group(1)):02d}/{m_sub.group(2)[-2:]}"
                 mask_not_kc = ~df_b_filtered.apply(la_dong_khong_claim, axis=1)
-                df_b_filtered = df_b_filtered[
-                    mask_not_kc & (
-                        df_b_filtered['WCS Số Kỳ Cụ Thể'].astype(str).str.contains(pattern_ky, regex=True, na=False) |
-                        df_b_filtered['Kỳ_Tính_Toán_DXBH'].astype(str).str.contains(pattern_ky, regex=True, na=False)
-                    )
-                ]
-            else:
-                df_b_filtered = df_b_filtered[df_b_filtered['WCS Số Kỳ Cụ Thể'].astype(str).str.contains(sel_b_ky, na=False)]
-
+                df_b_filtered = df_b_filtered[mask_not_kc & (
+                    df_b_filtered['WCS Số Kỳ Cụ Thể'].astype(str).str.contains(pattern_ky, regex=True, na=False) |
+                    df_b_filtered['Kỳ_Tính_Toán_DXBH'].astype(str).str.contains(pattern_ky, regex=True, na=False)
+                )]
     if sel_b_wcs:
         pattern_wcs = "|".join([re.escape(w) for w in sel_b_wcs])
         mask_not_kc = ~df_b_filtered.apply(la_dong_khong_claim, axis=1)
-        df_b_filtered = df_b_filtered[
-            mask_not_kc & (
-                df_b_filtered['WCS Số Kỳ Cụ Thể'].astype(str).str.contains(pattern_wcs, case=False, regex=True, na=False) |
-                df_b_filtered['Nhãn Trạng Thái'].astype(str).str.contains(pattern_wcs, case=False, regex=True, na=False)
-            )
-        ]
-
+        df_b_filtered = df_b_filtered[mask_not_kc & (
+            df_b_filtered['WCS Số Kỳ Cụ Thể'].astype(str).str.contains(pattern_wcs, case=False, regex=True, na=False) |
+            df_b_filtered['Nhãn Trạng Thái'].astype(str).str.contains(pattern_wcs, case=False, regex=True, na=False)
+        )]
+    if sel_b_che_do_wcs != "Tất cả":
+        mask_not_kc = ~df_b_filtered.apply(la_dong_khong_claim, axis=1)
+        has_wcs_code_s = df_b_filtered['WCS Số Kỳ Cụ Thể'].apply(lambda s: bool(trich_xuat_ma_wcs(s)))
+        is_duyet_cong_cho_wcs_s = (df_b_filtered['Trạng Thái Chuẩn'] == TT_DA_DUYET) & (~has_wcs_code_s)
+        if sel_b_che_do_wcs == "Duyệt cổng - Chờ WCS":
+            df_b_filtered = df_b_filtered[mask_not_kc & is_duyet_cong_cho_wcs_s]
+        elif sel_b_che_do_wcs == "Đã có mã WCS":
+            df_b_filtered = df_b_filtered[mask_not_kc & has_wcs_code_s]
+        elif sel_b_che_do_wcs == "Chưa có WCS (gồm chờ duyệt)":
+            df_b_filtered = df_b_filtered[mask_not_kc & (~has_wcs_code_s)]
     if loc_b_nhan:
         df_b_filtered = df_b_filtered[df_b_filtered['Trạng Thái Chuẩn'].isin(loc_b_nhan)]
-
     if search_kw.strip():
         kw = search_kw.strip().lower()
         mask_kw = (
@@ -1291,30 +1256,19 @@ if df_bh_active is not None and not df_bh_active.empty:
             df_b_filtered['Cố vấn dịch vụ'].astype(str).str.lower().str.contains(kw, na=False) |
             df_b_filtered[col_b_ct_mavt].astype(str).str.lower().str.contains(kw, na=False) |
             df_b_filtered[col_b_mota].astype(str).str.lower().str.contains(kw, na=False) |
-            df_b_filtered['WCS Số Kỳ Cụ Thể'].astype(str).str.lower().str.contains(kw, na=False) |
-            df_b_filtered['Ngày Kỳ Phê Duyệt'].astype(str).str.lower().str.contains(kw, na=False)
+            df_b_filtered['WCS Số Kỳ Cụ Thể'].astype(str).str.lower().str.contains(kw, na=False)
         )
         matched_lscs = df_b_filtered[mask_kw]['lsc_norm'].unique()
         df_b_filtered = df_b_filtered[df_b_filtered['lsc_norm'].isin(matched_lscs)]
 
-    def is_chua_co_wcs_cu_the(row):
-        if row.get('Trạng Thái Chuẩn') != TT_DA_DUYET or la_dong_khong_claim(row):
-            return False
-        wcs_txt = str(row.get('WCS Số Kỳ Cụ Thể', '')).strip()
-        nhan_txt = str(row.get('Nhãn Trạng Thái', '')).strip()
-        has_wcs_code = bool(trich_xuat_ma_wcs(wcs_txt)) or bool(trich_xuat_ma_wcs(nhan_txt))
-        return not has_wcs_code
-
-    ro_co_muc_claim_roi = set(
-        df_bh_m[df_bh_m['Trạng Thái Chuẩn'].isin([TT_DA_DUYET, TT_CHUA_DUYET])]['lsc_norm']
-    )
-
+    ro_co_muc_claim_roi = set(df_bh_m[df_bh_m['Trạng Thái Chuẩn'].isin([TT_DA_DUYET, TT_CHUA_DUYET])]['lsc_norm'])
     df_tra_ve_thuc = df_b_filtered[df_b_filtered['Trạng Thái Chuẩn'] == TT_TRA_LAI].copy()
-    df_chua_claim_thuc = df_b_filtered[
-        (df_b_filtered['Trạng Thái Chuẩn'] == TT_CHUA_UP) &
-        (~df_b_filtered['lsc_norm'].isin(ro_co_muc_claim_roi))
+    df_chua_claim_thuc = df_b_filtered[(df_b_filtered['Trạng Thái Chuẩn'] == TT_CHUA_UP) & (~df_b_filtered['lsc_norm'].isin(ro_co_muc_claim_roi))].copy()
+    df_duyet_chua_wcs = df_b_filtered[
+        (df_b_filtered['Trạng Thái Chuẩn'] == TT_DA_DUYET) &
+        (~df_b_filtered.apply(la_dong_khong_claim, axis=1)) &
+        (df_b_filtered['WCS Số Kỳ Cụ Thể'].apply(lambda s: not bool(trich_xuat_ma_wcs(s))))
     ].copy()
-    df_duyet_chua_wcs = df_b_filtered[df_b_filtered.apply(is_chua_co_wcs_cu_the, axis=1)].copy()
 
     df_mask_do = pd.concat([df_tra_ve_thuc, df_chua_claim_thuc], ignore_index=True)
     df_mask_cho = df_b_filtered[df_b_filtered['Trạng Thái Chuẩn'] == TT_CHUA_DUYET]
@@ -1330,95 +1284,26 @@ if df_bh_active is not None and not df_bh_active.empty:
 
     tien_total = df_b_filtered['Tiền xưởng (DMS)'].apply(clean_num_bh).sum()
     tien_do = df_mask_do['Tiền xưởng (DMS)'].apply(clean_num_bh).sum()
-    tien_cho = df_mask_cho.apply(
-        lambda r: clean_num_bh(r.get('Tien_DXBH', 0)) if clean_num_bh(r.get('Tien_DXBH', 0)) > 0 else clean_num_bh(r.get('Tiền xưởng (DMS)', 0)),
-        axis=1
-    ).sum() if not df_mask_cho.empty else 0.0
-    tien_ok = df_mask_ok.apply(
-        lambda r: clean_num_bh(r.get('Tien_WCS', 0)) if clean_num_bh(r.get('Tien_WCS', 0)) > 0 else (
-            clean_num_bh(r.get('Tien_DXBH', 0)) if clean_num_bh(r.get('Tien_DXBH', 0)) > 0 else clean_num_bh(r.get('Tiền xưởng (DMS)', 0))
-        ), axis=1
-    ).sum() if not df_mask_ok.empty else 0.0
+    tien_cho = df_mask_cho.apply(lambda r: clean_num_bh(r.get('Tien_DXBH', 0)) or clean_num_bh(r.get('Tiền xưởng (DMS)', 0)), axis=1).sum() if not df_mask_cho.empty else 0.0
+    tien_ok = df_mask_ok.apply(lambda r: clean_num_bh(r.get('Tien_WCS', 0)) or clean_num_bh(r.get('Tien_DXBH', 0)) or clean_num_bh(r.get('Tiền xưởng (DMS)', 0)), axis=1).sum() if not df_mask_ok.empty else 0.0
 
     kb1, kb2, kb3, kb4 = st.columns(4)
     with kb1:
-        st.markdown(f"""
-        <div class="kpi-card">
-            <div class="kpi-accent" style="background:#3B82F6;"></div>
-            <div class="kpi-top">
-                <span class="kpi-label">📌 Tổng RO Bảo Hành</span>
-                <span class="kpi-pill" style="background:#EFF6FF; color:#1D4ED8;">{len(df_b_filtered):,} mục</span>
-            </div>
-            <div class="kpi-value">{cnt_b_ro_total:,} RO</div>
-            <div class="kpi-money"><span>Giá trị DMS:</span><span>{format_vnd(tien_total)}</span></div>
-        </div>
-        """, unsafe_allow_html=True)
-
+        st.markdown(f"""<div class="kpi-card"><div class="kpi-accent" style="background:#3B82F6;"></div><div class="kpi-top"><span class="kpi-label">📌 Tổng RO Bảo Hành</span><span class="kpi-pill" style="background:#EFF6FF; color:#1D4ED8;">{len(df_b_filtered):,} mục</span></div><div class="kpi-value">{cnt_b_ro_total:,} RO</div><div class="kpi-money"><span>Giá trị DMS:</span><span>{format_vnd(tien_total)}</span></div></div>""", unsafe_allow_html=True)
     with kb2:
-        st.markdown(f"""
-        <div class="kpi-card">
-            <div class="kpi-accent" style="background:#EF4444;"></div>
-            <div class="kpi-top">
-                <span class="kpi-label">🔴 Trả Về / Chưa Upload</span>
-                <span class="kpi-pill" style="background:#FEE2E2; color:#B91C1C;">Cần xử lý</span>
-            </div>
-            <div class="kpi-value" style="color:#B91C1C;">{cnt_b_do:,} RO</div>
-            <div class="kpi-money"><span>Tiền chưa claim:</span><span style="color:#B91C1C;">{format_vnd(tien_do)}</span></div>
-        </div>
-        """, unsafe_allow_html=True)
-
+        st.markdown(f"""<div class="kpi-card"><div class="kpi-accent" style="background:#EF4444;"></div><div class="kpi-top"><span class="kpi-label">🔴 Trả Về / Chưa Upload</span><span class="kpi-pill" style="background:#FEE2E2; color:#B91C1C;">Cần xử lý</span></div><div class="kpi-value" style="color:#B91C1C;">{cnt_b_do:,} RO</div><div class="kpi-money"><span>Tiền chưa claim:</span><span style="color:#B91C1C;">{format_vnd(tien_do)}</span></div></div>""", unsafe_allow_html=True)
     with kb3:
-        st.markdown(f"""
-        <div class="kpi-card">
-            <div class="kpi-accent" style="background:#0EA5E9;"></div>
-            <div class="kpi-top">
-                <span class="kpi-label">🔵 Chưa Duyệt (Đang chờ)</span>
-                <span class="kpi-pill" style="background:#E0F2FE; color:#0369A1;">Cấp 1/2/3</span>
-            </div>
-            <div class="kpi-value" style="color:#0369A1;">{cnt_b_cho:,} RO</div>
-            <div class="kpi-money"><span>Giá trị chờ:</span><span>{format_vnd(tien_cho)}</span></div>
-        </div>
-        """, unsafe_allow_html=True)
-
+        st.markdown(f"""<div class="kpi-card"><div class="kpi-accent" style="background:#0EA5E9;"></div><div class="kpi-top"><span class="kpi-label">🔵 Chưa Duyệt (Đang chờ)</span><span class="kpi-pill" style="background:#E0F2FE; color:#0369A1;">Cấp 1/2/3</span></div><div class="kpi-value" style="color:#0369A1;">{cnt_b_cho:,} RO</div><div class="kpi-money"><span>Giá trị chờ:</span><span>{format_vnd(tien_cho)}</span></div></div>""", unsafe_allow_html=True)
     with kb4:
         pct_ok = (cnt_b_ok / cnt_b_ro_total * 100) if cnt_b_ro_total > 0 else 0
-        st.markdown(f"""
-        <div class="kpi-card">
-            <div class="kpi-accent" style="background:#10B981;"></div>
-            <div class="kpi-top">
-                <span class="kpi-label">🟢 Đã Phê Duyệt</span>
-                <span class="kpi-pill" style="background:#DCFCE7; color:#15803D;">{pct_ok:.1f}% RO</span>
-            </div>
-            <div class="kpi-value" style="color:#15803D;">{cnt_b_ok:,} RO</div>
-            <div class="kpi-money"><span>Giá trị duyệt:</span><span style="color:#15803D;">{format_vnd(tien_ok)}</span></div>
-        </div>
-        """, unsafe_allow_html=True)
+        st.markdown(f"""<div class="kpi-card"><div class="kpi-accent" style="background:#10B981;"></div><div class="kpi-top"><span class="kpi-label">🟢 Đã Phê Duyệt</span><span class="kpi-pill" style="background:#DCFCE7; color:#15803D;">{pct_ok:.1f}% RO</span></div><div class="kpi-value" style="color:#15803D;">{cnt_b_ok:,} RO</div><div class="kpi-money"><span>Giá trị duyệt:</span><span style="color:#15803D;">{format_vnd(tien_ok)}</span></div></div>""", unsafe_allow_html=True)
 
     tong_ro_bar = max(cnt_b_ro_total, 1)
     w_ok = round(cnt_b_ok / tong_ro_bar * 100, 1)
     w_cho = round(cnt_b_cho / tong_ro_bar * 100, 1)
     w_do = round(cnt_b_do / tong_ro_bar * 100, 1)
     w_other = max(0.0, round(100 - w_ok - w_cho - w_do, 1))
-
-    st.markdown(f"""
-    <div class="progress-box">
-        <div class="progress-header">
-            <span>📈 Tiến Độ Hoàn Thiện Hồ Sơ Bảo Hành</span>
-            <span>
-                <span style="color:#15803D;">● Đã phê duyệt: {w_ok}%</span> &nbsp;|&nbsp;
-                <span style="color:#0369A1;">● Chưa duyệt: {w_cho}%</span> &nbsp;|&nbsp;
-                <span style="color:#B91C1C;">● Trả lại / Chưa up: {w_do}%</span> &nbsp;|&nbsp;
-                <span style="color:#64748B;">● Bỏ qua: {w_other}%</span>
-            </span>
-        </div>
-        <div class="progress-track">
-            <div style="width:{w_ok}%; background:#10B981;" title="Đã phê duyệt {w_ok}%"></div>
-            <div style="width:{w_cho}%; background:#0EA5E9;" title="Chưa duyệt {w_cho}%"></div>
-            <div style="width:{w_do}%; background:#EF4444;" title="Cần xử lý {w_do}%"></div>
-            <div style="width:{w_other}%; background:#CBD5E1;" title="Bỏ qua {w_other}%"></div>
-        </div>
-    </div>
-    """, unsafe_allow_html=True)
+    st.markdown(f"""<div class="progress-box"><div class="progress-header"><span>📈 Tiến Độ Hoàn Thiện Hồ Sơ Bảo Hành</span><span><span style="color:#15803D;">● Đã phê duyệt: {w_ok}%</span> &nbsp;|&nbsp; <span style="color:#0369A1;">● Chưa duyệt: {w_cho}%</span> &nbsp;|&nbsp; <span style="color:#B91C1C;">● Trả lại / Chưa up: {w_do}%</span> &nbsp;|&nbsp; <span style="color:#64748B;">● Bỏ qua: {w_other}%</span></span></div><div class="progress-track"><div style="width:{w_ok}%; background:#10B981;"></div><div style="width:{w_cho}%; background:#0EA5E9;"></div><div style="width:{w_do}%; background:#EF4444;"></div><div style="width:{w_other}%; background:#CBD5E1;"></div></div></div>""", unsafe_allow_html=True)
 
     t_tab_do, t_tab_xanh, t_tab_no_wcs, t_b_ro, t_b_split, t_b_detail, t_b_ignore, t_b_inv = st.tabs([
         f"🔴 Trả Lại ({cnt_b_tra_ve})",
@@ -1431,24 +1316,18 @@ if df_bh_active is not None and not df_bh_active.empty:
         "🧾 Hóa Đơn NM"
     ])
 
-    def render_tree_table(df_grouped, df_raw_all, empty_msg, tab_key):
+    @st.fragment
+    def render_tree_fragment(df_grouped, df_raw_all, empty_msg, tab_key):
         if df_grouped.empty:
             st.success(empty_msg)
             return
-
         c_search, c_t1, c_t2, c_t3 = st.columns([3.5, 2.5, 2.5, 1.5])
         with c_search:
-            kw_tab = st.text_input(
-                "Tìm trong danh sách này:",
-                placeholder="🔍 Nhập Biển số, LSC, mã PT, mô tả...",
-                key=f"search_in_{tab_key}",
-                label_visibility="collapsed"
-            )
+            kw_tab = st.text_input("Tìm trong danh sách này:", placeholder="🔍 Nhập Biển số, LSC, mã PT, mô tả...", key=f"search_in_{tab_key}", label_visibility="collapsed")
         with c_t1:
-            show_detail = st.toggle("📂 Bung chi tiết bậc thang", value=True, key=f"toggle_tree_{tab_key}")
+            show_detail = st.toggle("📂 Bung chi tiết bậc thang", value=False, key=f"toggle_tree_{tab_key}")
         with c_t2:
             expand_full = st.toggle("⛶ Mở rộng chiều cao full", value=False, key=f"expand_full_{tab_key}")
-
         table_height = 820 if expand_full else 520
 
         df_grp_use = df_grouped.copy()
@@ -1471,40 +1350,30 @@ if df_bh_active is not None and not df_bh_active.empty:
             return
 
         if not show_detail:
-            cols_parent_show = ['STT', col_b_ct_lsc, 'Biển số', 'Cố vấn dịch vụ', 'Số mục', 'Tiền xưởng (no VAT)', 'Lý do / Trạng thái']
             df_g_show = df_grp_use.copy()
             df_g_show.insert(0, 'STT', range(1, len(df_g_show) + 1))
-            df_out_view = df_g_show[[c for c in cols_parent_show if c in df_g_show.columns]]
-
+            cols_out = [c for c in ['STT', col_b_ct_lsc, 'Biển số', 'Cố vấn dịch vụ', 'Số mục', 'Tiền xưởng (no VAT)', 'Lý do / Trạng thái'] if c in df_g_show.columns]
             with c_t3:
-                bytes_dl, mime_dl, ext_dl = to_excel_download(df_out_view)
-                st.download_button("📥 Xuất File", data=bytes_dl, file_name=f"baohanh_{tab_key}{ext_dl}", mime=mime_dl, use_container_width=True, key=f"dl_simple_{tab_key}")
-
-            cfg_simple = {
-                "STT": st.column_config.NumberColumn("STT", width="small"),
-                col_b_ct_lsc: st.column_config.TextColumn("Lệnh sửa chữa", width="medium"),
-                "Biển số": st.column_config.TextColumn("Biển số", width="small"),
-                "Cố vấn dịch vụ": st.column_config.TextColumn("Cố vấn dịch vụ", width="medium"),
-                "Số mục": st.column_config.NumberColumn("Số mục", width="small"),
-                "Tiền xưởng (no VAT)": st.column_config.NumberColumn(format="%,d đ", width="medium"),
-                "Lý do / Trạng thái": st.column_config.TextColumn("Lý do / Trạng thái", width="large")
-            }
+                b_dl, m_dl, e_dl = to_excel_download(df_g_show[cols_out])
+                st.download_button("📥 Xuất File", data=b_dl, file_name=f"baohanh_{tab_key}{e_dl}", mime=m_dl, use_container_width=True, key=f"dl_simple_{tab_key}")
             st.dataframe(
-                df_out_view.style.map(to_mau_trang_thai, subset=['Lý do / Trạng thái']),
+                df_g_show[cols_out],
                 use_container_width=True,
                 hide_index=True,
-                column_config=cfg_simple,
-                height=table_height
+                height=table_height,
+                column_config={
+                    "Biển số": st.column_config.TextColumn("Biển số", width="small"),
+                    "Tiền xưởng (no VAT)": st.column_config.NumberColumn(format="%,d đ", width="medium"),
+                }
             )
         else:
             rows_tree = []
-            stt_p = 1
-            for _, r_p in df_grp_use.iterrows():
+            for stt_p, (_, r_p) in enumerate(df_grp_use.iterrows(), 1):
                 lsc_val = r_p[col_b_ct_lsc]
                 rows_tree.append({
                     'STT': str(stt_p),
                     'Lệnh sửa chữa / Chi tiết': str(lsc_val),
-                    'Biển số': r_p.get('Biển số', ''),
+                    'Biển số': clean_text_strict(r_p.get('Biển số', '')),
                     'Cố vấn dịch vụ': r_p.get('Cố vấn dịch vụ', ''),
                     'Mã / Tên công việc & Phụ tùng': f"[TỔNG CỘNG {r_p.get('Số mục', 1)} MỤC]",
                     'Phân loại': 'Lệnh tổng',
@@ -1512,185 +1381,78 @@ if df_bh_active is not None and not df_bh_active.empty:
                     'Tiền xưởng (no VAT)': r_p.get('Tiền xưởng (no VAT)', 0),
                     'Trạng thái': r_p.get('Lý do / Trạng thái', '')
                 })
-
-                df_sub = df_raw_all[df_raw_all[col_b_ct_lsc] == lsc_val].copy()
-                stt_c = 1
-                for _, r_c in df_sub.iterrows():
-                    mavt_c = str(r_c.get(col_b_ct_mavt, '')).strip()
-                    mota_c = str(r_c.get(col_b_mota, '')).strip()
-                    loai_c = str(r_c.get(col_b_ct_loai, '')).strip()
-                    sl_c = format_sl_gio(r_c.get('SL_DMS', 1))
-                    tien_c = r_c.get('Tiền xưởng (DMS)', 0)
-                    tt_c = r_c.get('Nhãn Trạng Thái', '')
-
+                for stt_c, (_, r_c) in enumerate(df_raw_all[df_raw_all[col_b_ct_lsc] == lsc_val].iterrows(), 1):
+                    loai_c = str(r_c.get(col_b_ct_loai, '') or '')
                     rows_tree.append({
                         'STT': f"{stt_p}.{stt_c}",
-                        'Lệnh sửa chữa / Chi tiết': f"↳  {mavt_c}",
+                        'Lệnh sửa chữa / Chi tiết': f"↳ {clean_text_strict(r_c.get(col_b_ct_mavt, ''))}",
                         'Biển số': '',
                         'Cố vấn dịch vụ': '',
-                        'Mã / Tên công việc & Phụ tùng': mota_c,
+                        'Mã / Tên công việc & Phụ tùng': r_c.get(col_b_mota, ''),
                         'Phân loại': loai_c,
-                        'SL / Giờ': sl_c,
-                        'Tiền xưởng (no VAT)': tien_c,
-                        'Trạng thái': tt_c
+                        'SL / Giờ': format_sl_co_don_vi(r_c.get('SL_DMS', 0), loai_c),
+                        'Tiền xưởng (no VAT)': r_c.get('Tiền xưởng (DMS)', 0),
+                        'Trạng thái': r_c.get('Nhãn Trạng Thái', '')
                     })
-                    stt_c += 1
-                stt_p += 1
-
-            df_tree_res = pd.DataFrame(rows_tree)
-            cols_show_tree = ['STT', 'Lệnh sửa chữa / Chi tiết', 'Biển số', 'Cố vấn dịch vụ', 'Mã / Tên công việc & Phụ tùng', 'Phân loại', 'SL / Giờ', 'Tiền xưởng (no VAT)', 'Trạng thái']
-            df_tree_view = df_tree_res[cols_show_tree]
-
+            df_tree_view = pd.DataFrame(rows_tree)
             with c_t3:
-                bytes_dl, mime_dl, ext_dl = to_excel_download(df_tree_view)
-                st.download_button("📥 Xuất File", data=bytes_dl, file_name=f"baohanh_{tab_key}_chitiet{ext_dl}", mime=mime_dl, use_container_width=True, key=f"dl_tree_{tab_key}")
-
-            cfg_tree = {
-                "STT": st.column_config.TextColumn("STT", width="small"),
-                "Lệnh sửa chữa / Chi tiết": st.column_config.TextColumn("Lệnh sửa chữa / Mã SP", width="medium"),
-                "Biển số": st.column_config.TextColumn("Biển số", width="small"),
-                "Cố vấn dịch vụ": st.column_config.TextColumn("Cố vấn dịch vụ", width="medium"),
-                "Mã / Tên công việc & Phụ tùng": st.column_config.TextColumn("Mô tả công việc & Phụ tùng", width="large"),
-                "Phân loại": st.column_config.TextColumn("Loại", width="small"),
-                "SL / Giờ": st.column_config.TextColumn("SL / Giờ", width="small"),
-                "Tiền xưởng (no VAT)": st.column_config.NumberColumn(format="%,d đ", width="medium"),
-                "Trạng thái": st.column_config.TextColumn("Trạng thái", width="large")
-            }
-
-            st_styled_tree = df_tree_view.style.apply(style_bac_thang, axis=1)
+                b_dl, m_dl, e_dl = to_excel_download(df_tree_view)
+                st.download_button("📥 Xuất File", data=b_dl, file_name=f"baohanh_{tab_key}_chitiet{e_dl}", mime=m_dl, use_container_width=True, key=f"dl_tree_{tab_key}")
             st.dataframe(
-                st_styled_tree,
+                df_tree_view,
                 use_container_width=True,
                 hide_index=True,
-                column_config=cfg_tree,
-                height=table_height
-            )
-
-    # TAB 1: TRẢ LẠI CẤP 1/2/3
-    with t_tab_do:
-        st.markdown("#### 🔴 Danh Sách Lệnh Bị Trả Lại Cấp 1/2/3")
-        if not df_tra_ve_thuc.empty:
-            df_do_grouped = df_tra_ve_thuc.groupby(['lsc_norm', col_b_ct_lsc], as_index=False).agg({
-                'Biển số': 'first',
-                'Cố vấn dịch vụ': 'first',
-                'Trạng thái DMS': 'first',
-                'Thời gian đóng LSC': 'first',
-                col_b_ct_mavt: 'count',
-                'Tiền xưởng (DMS)': 'sum',
-                'Tien_DXBH': 'sum',
-                'Nhãn Trạng Thái': lambda x: " | ".join(sorted(set(x)))
-            }).rename(columns={
-                col_b_ct_mavt: 'Số mục',
-                'Tiền xưởng (DMS)': 'Tiền xưởng (no VAT)',
-                'Tien_DXBH': 'Tiền ĐXBH (no VAT)',
-                'Nhãn Trạng Thái': 'Lý do / Trạng thái'
-            })
-            render_tree_table(df_do_grouped, df_bh_m, "🎉 Không có lệnh nào bị trả lại trong kỳ lọc này.", "tab_do")
-        else:
-            st.success("🎉 Không có lệnh nào bị trả lại trong kỳ lọc này.")
-
-    # TAB 2: CHƯA UP ĐỀ XUẤT BẢO HÀNH
-    with t_tab_xanh:
-        st.markdown("#### 🔵 Danh Sách Xe Hoàn Thành Chưa Up Đề Xuất Bảo Hành (Gồm Cả Lệnh Đã Hủy Chưa Đẩy Lại)")
-        if not df_chua_claim_thuc.empty:
-            df_xanh_grouped = df_chua_claim_thuc.groupby(['lsc_norm', col_b_ct_lsc], as_index=False).agg({
-                'Biển số': 'first',
-                'Cố vấn dịch vụ': 'first',
-                'Trạng thái DMS': 'first',
-                'Thời gian đóng LSC': 'first',
-                col_b_ct_mavt: 'count',
-                'Tiền xưởng (DMS)': 'sum',
-                'Nhãn Trạng Thái': lambda x: " | ".join(sorted(set(x)))
-            }).rename(columns={
-                col_b_ct_mavt: 'Số mục',
-                'Tiền xưởng (DMS)': 'Tiền xưởng (no VAT)',
-                'Nhãn Trạng Thái': 'Lý do / Trạng thái'
-            })
-            render_tree_table(df_xanh_grouped, df_bh_m, "🎉 Toàn bộ xe đã được tạo đề xuất claim lên cổng VinFast!", "tab_xanh")
-        else:
-            st.success("🎉 Toàn bộ xe đã được tạo đề xuất claim lên cổng VinFast!")
-
-    # TAB 3: ĐÃ PHÊ DUYỆT NHƯNG CHƯA CÓ WCS CỤ THỂ
-    with t_tab_no_wcs:
-        st.markdown("#### ⏳ Danh Sách Lệnh Đã Phê Duyệt Nhưng Chưa Có Mã Bảng Kê (WCS) Cụ Thể")
-        if not df_duyet_chua_wcs.empty:
-            df_no_wcs_grp = df_duyet_chua_wcs.groupby(['lsc_norm', col_b_ct_lsc], as_index=False).agg({
-                'Biển số': 'first',
-                'Cố vấn dịch vụ': 'first',
-                'Trạng thái DMS': 'first',
-                'Thời gian đóng LSC': 'first',
-                'Ngày_Duyệt_Format': lambda x: ", ".join(sorted(set(str(v) for v in x if str(v).strip() not in ['Chưa duyệt', 'nan', 'None', '']))) or 'Chưa rõ',
-                'WCS Số Kỳ Cụ Thể': lambda x: gop_wcs_khac_nhau(x, max_khac_nhau=3, an_khi_giong_nhau=False),
-                'Ngày Kỳ Phê Duyệt': lambda x: " | ".join(sorted(set(str(v) for v in x if pd.notna(v) and str(v).strip()))),
-                col_b_ct_mavt: 'count',
-                'Tiền xưởng (DMS)': 'sum',
-                'Tien_DXBH': 'sum',
-                'Nhãn Trạng Thái': lambda x: " | ".join(sorted(set(x)))
-            }).rename(columns={
-                col_b_ct_mavt: 'Số mục',
-                'Tiền xưởng (DMS)': 'Tiền xưởng (no VAT)',
-                'Tien_DXBH': 'Tiền ĐXBH (no VAT)',
-                'Ngày_Duyệt_Format': 'Ngày duyệt'
-            })
-            df_no_wcs_grp.insert(0, 'STT', range(1, len(df_no_wcs_grp) + 1))
-
-            c_nw1, c_nw2 = st.columns([8.5, 1.5])
-            with c_nw1:
-                st.caption(f"🔎 Có **{len(df_no_wcs_grp)} lệnh RO** đã được duyệt cổng / MasterData nhưng **chưa có mã bảng kê WCS cụ thể**.")
-            with c_nw2:
-                b_nw, m_nw, e_nw = to_excel_download(df_no_wcs_grp)
-                st.download_button("📥 Xuất Excel", data=b_nw, file_name=f"da_duyet_chua_wcs{e_nw}", mime=m_nw, use_container_width=True)
-
-            st.dataframe(
-                df_no_wcs_grp,
-                use_container_width=True,
-                hide_index=True,
-                height=540,
+                height=table_height,
                 column_config={
-                    "STT": st.column_config.NumberColumn("STT", width="small"),
-                    col_b_ct_lsc: st.column_config.TextColumn("Lệnh sửa chữa", width="medium"),
+                    "Biển số": st.column_config.TextColumn("Biển số", width="small"),
+                    "SL / Giờ": st.column_config.TextColumn("SL / Giờ", width="small"),
                     "Tiền xưởng (no VAT)": st.column_config.NumberColumn(format="%,d đ", width="medium"),
-                    "Tiền ĐXBH (no VAT)": st.column_config.NumberColumn(format="%,d đ", width="medium"),
-                    "WCS Số Kỳ Cụ Thể": st.column_config.TextColumn("Kỳ / Ghi chú hiện tại", width="large"),
-                    "Ngày Kỳ Phê Duyệt": st.column_config.TextColumn("Khoảng Ngày Kỳ", width="medium"),
-                    "Nhãn Trạng Thái": st.column_config.TextColumn("Trạng thái", width="large")
                 }
             )
-        else:
-            st.success("🎉 Tuyệt vời! Toàn bộ các lệnh đã phê duyệt đều đã có mã bảng kê WCS cụ thể.")
 
-    # TAB 4: TOÀN BỘ DANH SÁCH LSC
-    cfg_bang_chuan = {
-        "STT": st.column_config.NumberColumn("STT", width="small"),
-        col_b_ct_lsc: st.column_config.TextColumn("Lệnh sửa chữa", width="medium"),
-        "Biển số": st.column_config.TextColumn("Biển số", width="small"),
-        "Cố vấn dịch vụ": st.column_config.TextColumn("Cố vấn dịch vụ", width="medium"),
-        "Trạng thái DMS": st.column_config.TextColumn("Trạng thái", width="small"),
-        "Thời gian đóng LSC": st.column_config.TextColumn("Thời gian đóng", width="medium"),
-        "Số mục (Part/Công)": st.column_config.NumberColumn("Số mục", width="small"),
-        "Tổng tiền xưởng (no VAT)": st.column_config.NumberColumn(format="%,d đ", width="medium"),
-        "Tiền ĐXBH (no VAT)": st.column_config.NumberColumn(format="%,d đ", width="medium"),
-        "Tiền WCS duyệt (no VAT)": st.column_config.NumberColumn(format="%,d đ", width="medium"),
-        "Ngày duyệt lệnh": st.column_config.TextColumn("Ngày duyệt", width="medium"),
-        "WCS Số Kỳ Cụ Thể": st.column_config.TextColumn("Bảng Kê / Kỳ Duyệt", width="large"),
-        "WCS Khác Nhau (2-3)": st.column_config.TextColumn("WCS Khác Nhau (2-3)", width="medium"),
-        "Ngày Kỳ Phê Duyệt": st.column_config.TextColumn("Khoảng Ngày Kỳ", width="medium"),
-        "Trạng Thái Chuẩn": st.column_config.TextColumn("Trạng Thái", width="medium")
-    }
+    with t_tab_do:
+        if not df_tra_ve_thuc.empty:
+            df_do_grp = df_tra_ve_thuc.groupby(['lsc_norm', col_b_ct_lsc], as_index=False).agg({
+                'Biển số': 'first', 'Cố vấn dịch vụ': 'first', col_b_ct_mavt: 'count',
+                'Tiền xưởng (DMS)': 'sum', 'Nhãn Trạng Thái': lambda x: " | ".join(sorted(set(x)))
+            }).rename(columns={col_b_ct_mavt: 'Số mục', 'Tiền xưởng (DMS)': 'Tiền xưởng (no VAT)', 'Nhãn Trạng Thái': 'Lý do / Trạng thái'})
+            render_tree_fragment(df_do_grp, df_bh_m, "🎉 Không có lệnh bị trả lại.", "tab_do")
+        else:
+            st.success("🎉 Không có lệnh bị trả lại.")
+
+    with t_tab_xanh:
+        if not df_chua_claim_thuc.empty:
+            df_xanh_grp = df_chua_claim_thuc.groupby(['lsc_norm', col_b_ct_lsc], as_index=False).agg({
+                'Biển số': 'first', 'Cố vấn dịch vụ': 'first', col_b_ct_mavt: 'count',
+                'Tiền xưởng (DMS)': 'sum', 'Nhãn Trạng Thái': lambda x: " | ".join(sorted(set(x)))
+            }).rename(columns={col_b_ct_mavt: 'Số mục', 'Tiền xưởng (DMS)': 'Tiền xưởng (no VAT)', 'Nhãn Trạng Thái': 'Lý do / Trạng thái'})
+            render_tree_fragment(df_xanh_grp, df_bh_m, "🎉 Toàn bộ xe đã tạo đề xuất.", "tab_xanh")
+        else:
+            st.success("🎉 Toàn bộ xe đã tạo đề xuất.")
+
+    with t_tab_no_wcs:
+        if not df_duyet_chua_wcs.empty:
+            df_nw_grp = df_duyet_chua_wcs.groupby(['lsc_norm', col_b_ct_lsc], as_index=False).agg({
+                'Biển số': 'first', 'Cố vấn dịch vụ': 'first',
+                'Ngày_Duyệt_Format': lambda x: ", ".join(sorted(set(str(v) for v in x if str(v).strip() not in ['Chưa duyệt', 'nan', 'None', '']))) or 'Chưa rõ',
+                'WCS Số Kỳ Cụ Thể': lambda x: gop_wcs_khac_nhau(x, max_khac_nhau=3, an_khi_giong_nhau=False),
+                'Ngày Kỳ Phê Duyệt': lambda x: " | ".join(sorted(set(str(v) for v in x if str(v).strip()))),
+                col_b_ct_mavt: 'count', 'Tiền xưởng (DMS)': 'sum', 'Tien_DXBH': 'sum',
+                'Nhãn Trạng Thái': lambda x: " | ".join(sorted(set(x)))
+            }).rename(columns={col_b_ct_mavt: 'Số mục', 'Tiền xưởng (DMS)': 'Tiền xưởng (no VAT)', 'Tien_DXBH': 'Tiền ĐXBH (no VAT)', 'Ngày_Duyệt_Format': 'Ngày duyệt'})
+            df_nw_grp.insert(0, 'STT', range(1, len(df_nw_grp) + 1))
+            st.dataframe(df_nw_grp, use_container_width=True, hide_index=True, height=540, column_config={"Biển số": st.column_config.TextColumn("Biển số", width="small")})
+        else:
+            st.success("🎉 Tất cả lệnh đã phê duyệt đều đã có mã WCS.")
 
     with t_b_ro:
         if not df_b_filtered.empty:
-            df_b_ro_grouped = df_b_filtered.groupby(['lsc_norm', col_b_ct_lsc], as_index=False).agg({
-                'Biển số': 'first',
-                'Cố vấn dịch vụ': 'first',
-                'Trạng thái DMS': 'first',
-                'Thời gian đóng LSC': 'first',
-                'Ngày_Duyệt_Format': lambda x: ", ".join(sorted(set(str(v) for v in x if str(v).strip() not in ['Chưa duyệt', 'nan', 'None', '']))) if any(str(v).strip() not in ['Chưa duyệt', 'nan', 'None', ''] for v in x) else 'Chưa duyệt',
+            df_ro_grp = df_b_filtered.groupby(['lsc_norm', col_b_ct_lsc], as_index=False).agg({
+                'Biển số': 'first', 'Cố vấn dịch vụ': 'first', 'Trạng thái DMS': 'first', 'Thời gian đóng LSC': 'first',
+                'Ngày_Duyệt_Format': lambda x: ", ".join(sorted(set(str(v) for v in x if str(v).strip() not in ['Chưa duyệt', 'nan', 'None', '']))) or 'Chưa duyệt',
                 'WCS Số Kỳ Cụ Thể': lambda x: gop_wcs_khac_nhau(x, max_khac_nhau=3, an_khi_giong_nhau=False),
-                'Ngày Kỳ Phê Duyệt': lambda x: " | ".join(sorted(set(str(v) for v in x if pd.notna(v) and str(v).strip()))),
-                col_b_ct_mavt: 'count',
-                'Tiền xưởng (DMS)': 'sum',
-                'Tien_DXBH': 'sum',
+                'Ngày Kỳ Phê Duyệt': lambda x: " | ".join(sorted(set(str(v) for v in x if str(v).strip()))),
+                col_b_ct_mavt: 'count', 'Tiền xưởng (DMS)': 'sum', 'Tien_DXBH': 'sum',
                 'Tien_WCS': lambda x: sum(clean_num_bh(v) for v in x),
                 'Trạng Thái Chuẩn': lambda x: (
                     TT_DA_DUYET if TT_DA_DUYET in set(x)
@@ -1699,304 +1461,190 @@ if df_bh_active is not None and not df_bh_active.empty:
                     else (TT_CHUA_UP if TT_CHUA_UP in set(x) else TT_BO_QUA)))
                 )
             }).rename(columns={
-                col_b_ct_mavt: 'Số mục (Part/Công)',
-                'Tiền xưởng (DMS)': 'Tổng tiền xưởng (no VAT)',
-                'Tien_DXBH': 'Tiền ĐXBH (no VAT)',
-                'Tien_WCS': 'Tiền WCS duyệt (no VAT)',
-                'Ngày_Duyệt_Format': 'Ngày duyệt lệnh'
+                col_b_ct_mavt: 'Số mục (Part/Công)', 'Tiền xưởng (DMS)': 'Tổng tiền xưởng (no VAT)',
+                'Tien_DXBH': 'Tiền ĐXBH (no VAT)', 'Tien_WCS': 'Tiền WCS duyệt (no VAT)', 'Ngày_Duyệt_Format': 'Ngày duyệt lệnh'
             })
-
-            df_b_ro_grouped['WCS Khác Nhau (2-3)'] = df_b_ro_grouped['WCS Số Kỳ Cụ Thể'].apply(
-                lambda s: gop_wcs_khac_nhau([s], max_khac_nhau=3, an_khi_giong_nhau=True)
-            )
-            df_b_ro_grouped.insert(0, 'STT', range(1, len(df_b_ro_grouped) + 1))
-            cols_b_show_ro = [
-                'STT', col_b_ct_lsc, 'Biển số', 'Cố vấn dịch vụ', 'Trạng thái DMS', 'Thời gian đóng LSC',
-                'Số mục (Part/Công)', 'Tổng tiền xưởng (no VAT)', 'Tiền ĐXBH (no VAT)',
-                'Tiền WCS duyệt (no VAT)', 'Ngày duyệt lệnh', 'WCS Số Kỳ Cụ Thể', 'WCS Khác Nhau (2-3)',
-                'Ngày Kỳ Phê Duyệt', 'Trạng Thái Chuẩn'
-            ]
-            df_display_ro = df_b_ro_grouped[[c for c in cols_b_show_ro if c in df_b_ro_grouped.columns]].copy()
-
-            c_ro1, c_ro2 = st.columns([8.5, 1.5])
-            with c_ro1:
-                st.markdown(f"#### 📋 Toàn Bộ Lệnh Bảo Hành ({sel_b_tt} | {sel_b_ky})")
-            with c_ro2:
-                bytes_ro, mime_ro, ext_ro = to_excel_download(df_display_ro)
-                st.download_button("📥 Xuất Excel", data=bytes_ro, file_name=f"tat_ca_lsc{ext_ro}", mime=mime_ro, use_container_width=True)
-
-            st_styled_ro = df_display_ro.style.map(to_mau_trang_thai, subset=['Trạng Thái Chuẩn'])
-            st.dataframe(st_styled_ro, use_container_width=True, hide_index=True, column_config=cfg_bang_chuan, height=580)
+            df_ro_grp['WCS Khác Nhau (2-3)'] = df_ro_grp['WCS Số Kỳ Cụ Thể'].apply(lambda s: gop_wcs_khac_nhau([s], max_khac_nhau=3, an_khi_giong_nhau=True))
+            df_ro_grp.insert(0, 'STT', range(1, len(df_ro_grp) + 1))
+            st.dataframe(df_ro_grp, use_container_width=True, hide_index=True, height=580, column_config={"Biển số": st.column_config.TextColumn("Biển số", width="small")})
         else:
-            st.info("Không có dữ liệu phù hợp với bộ lọc.")
+            st.info("Không có dữ liệu phù hợp.")
 
-    # TAB 5: DUYỆT TÁCH ĐỢT
     with t_b_split:
-        st.markdown("#### 🔄 Theo Dõi Tiến Trình Duyệt Tách Đợt (Chờ Cấp 2 / Cấp 1)")
         ro_b_split = df_bh_m.groupby(['lsc_norm', col_b_ct_lsc], as_index=False).agg({
-            'Biển số': 'first',
-            'Cố vấn dịch vụ': 'first',
-            col_b_ct_mavt: 'count',
+            'Biển số': 'first', 'Cố vấn dịch vụ': 'first', col_b_ct_mavt: 'count',
             'Tien_WCS': lambda x: sum(1 for v in x if clean_num_bh(v) > 0),
             'Trạng Thái Chuẩn': lambda x: sum(1 for v in x if v == TT_CHUA_DUYET),
             'Tien_DXBH': 'sum'
-        }).rename(columns={
-            col_b_ct_mavt: 'Tổng số mục',
-            'Tien_WCS': 'Số mục đã chốt WCS',
-            'Trạng Thái Chuẩn': 'Số mục đang chờ duyệt',
-            'Tien_DXBH': 'Tổng tiền đề xuất'
-        })
-
-        df_b_split_show = ro_b_split[(ro_b_split['Số mục đã chốt WCS'] > 0) & (ro_b_split['Số mục đang chờ duyệt'] > 0)].copy()
-        if not df_b_split_show.empty:
-            df_b_split_show['Tiến độ chi tiết'] = df_b_split_show.apply(
-                lambda r: f"Đã duyệt Lần 1 ({r['Số mục đã chốt WCS']} mục) - Chờ duyệt Lần 2 ({r['Số mục đang chờ duyệt']} mục)", axis=1
-            )
-            df_b_split_show.insert(0, 'STT', range(1, len(df_b_split_show) + 1))
-            cfg_b_sp = {
-                "STT": st.column_config.NumberColumn("STT", width="small"),
-                col_b_ct_lsc: st.column_config.TextColumn("Lệnh sửa chữa", width="medium"),
-                "Biển số": st.column_config.TextColumn("Biển số", width="small"),
-                "Cố vấn dịch vụ": st.column_config.TextColumn("Cố vấn dịch vụ", width="medium"),
-                "Tiến độ chi tiết": st.column_config.TextColumn("Tiến độ chi tiết", width="large"),
-                "Tổng tiền đề xuất": st.column_config.NumberColumn(format="%,d đ", width="medium")
-            }
-            st.dataframe(df_b_split_show[['STT', col_b_ct_lsc, 'Biển số', 'Cố vấn dịch vụ', 'Tiến độ chi tiết', 'Tổng tiền đề xuất']], use_container_width=True, hide_index=True, column_config=cfg_b_sp)
-
-            sel_b_split_ro = st.selectbox("🔍 Bấm chọn xe xem chi tiết vật tư & giờ công từng đợt:", df_b_split_show[col_b_ct_lsc].unique(), key="sb_split_ro")
-            df_b_ro_sp_detail = df_bh_m[df_bh_m[col_b_ct_lsc] == sel_b_split_ro].copy()
-            df_b_ro_sp_detail.insert(0, 'STT', range(1, len(df_b_ro_sp_detail) + 1))
-            cols_b_sp_dt = ['STT', col_b_ct_mavt, col_b_mota, col_b_ct_loai, 'SL_DMS', 'TienCong_DMS', 'Tien_WCS', 'Ngày_Duyệt_Format', 'Trạng Thái Chuẩn', 'WCS Số Kỳ Cụ Thể', 'Ngày Kỳ Phê Duyệt']
-            cfg_sub_sp = {
-                "Trạng Thái Chuẩn": st.column_config.TextColumn("Trạng Thái", width="medium"),
-                "WCS Số Kỳ Cụ Thể": st.column_config.TextColumn("Bảng Kê / Kỳ", width="large"),
-                "Ngày Kỳ Phê Duyệt": st.column_config.TextColumn("Khoảng Ngày Kỳ", width="medium")
-            }
-            st_styled_sub = df_b_ro_sp_detail[[c for c in cols_b_sp_dt if c in df_b_ro_sp_detail.columns]].style.map(to_mau_trang_thai, subset=['Trạng Thái Chuẩn'])
-            st.dataframe(st_styled_sub, use_container_width=True, hide_index=True, column_config=cfg_sub_sp)
+        }).rename(columns={col_b_ct_mavt: 'Tổng số mục', 'Tien_WCS': 'Số mục đã chốt WCS', 'Trạng Thái Chuẩn': 'Số mục đang chờ duyệt', 'Tien_DXBH': 'Tổng tiền đề xuất'})
+        df_sp = ro_b_split[(ro_b_split['Số mục đã chốt WCS'] > 0) & (ro_b_split['Số mục đang chờ duyệt'] > 0)].copy()
+        if not df_sp.empty:
+            st.dataframe(df_sp, use_container_width=True, hide_index=True)
         else:
             st.success("Không có lệnh nào bị treo duyệt tách đợt.")
 
-    # TAB 6: CHI TIẾT TỪNG HẠNG MỤC
     with t_b_detail:
         if not df_b_filtered.empty:
-            df_b_dt_show = df_b_filtered.copy()
-            df_b_dt_show['SL_DMS'] = df_b_dt_show['SL_DMS'].apply(format_sl_gio)
-            df_b_dt_show['SL_WCS'] = df_b_dt_show['SL_WCS'].apply(format_sl_gio)
-            df_b_dt_show.insert(0, 'STT', range(1, len(df_b_dt_show) + 1))
-            cols_b_dt_view = [
-                'STT', col_b_ct_lsc, 'Biển số', 'Cố vấn dịch vụ', col_b_ct_mavt, col_b_mota, col_b_ct_loai,
-                'SL_DMS', 'SL_WCS', 'Tiền xưởng (DMS)', 'Tien_WCS', 'Ngày_Duyệt_Format', 'WCS Số Kỳ Cụ Thể', 'Ngày Kỳ Phê Duyệt', 'Trạng Thái Chuẩn'
-            ]
-            df_dt_view = df_b_dt_show[[c for c in cols_b_dt_view if c in df_b_dt_show.columns]]
-
-            c_dt1, c_dt2 = st.columns([8.5, 1.5])
+            c_dt1, c_dt2 = st.columns([7.5, 2.5])
             with c_dt1:
-                st.markdown("#### 🔎 Chi Tiết Hạng Mục Linh Kiện / Giờ Công")
+                an_bo_qua_dt = st.toggle("🙈 Ẩn dòng Bỏ qua / Không claim", value=False, key="toggle_hide_ignore_dt")
             with c_dt2:
-                bytes_dt, mime_dt, ext_dt = to_excel_download(df_dt_view)
-                st.download_button("📥 Xuất Excel", data=bytes_dt, file_name=f"chi_tiet_vat_tu{ext_dt}", mime=mime_dt, use_container_width=True)
+                kw_dt = st.text_input("Lọc nhanh chi tiết:", placeholder="Mã VT, mô tả, RO...", key="kw_dt_fast", label_visibility="collapsed")
 
-            cfg_b_dt = {
-                "STT": st.column_config.NumberColumn("STT", width="small"),
-                col_b_ct_lsc: st.column_config.TextColumn("Lệnh sửa chữa", width="medium"),
+            df_dt = df_b_filtered.copy()
+            if an_bo_qua_dt:
+                df_dt = df_dt[~df_dt.apply(la_dong_khong_claim, axis=1)]
+            if kw_dt.strip():
+                k = kw_dt.strip().lower()
+                df_dt = df_dt[
+                    df_dt[col_b_ct_lsc].astype(str).str.lower().str.contains(k, na=False) |
+                    df_dt[col_b_ct_mavt].astype(str).str.lower().str.contains(k, na=False) |
+                    df_dt[col_b_mota].astype(str).str.lower().str.contains(k, na=False)
+                ]
+
+            df_dt['SL_DMS_STR'] = df_dt.apply(lambda r: format_sl_co_don_vi(r.get('SL_DMS', 0), r.get(col_b_ct_loai, '')), axis=1)
+            df_dt['SL_WCS_STR'] = df_dt.apply(lambda r: format_sl_co_don_vi(r.get('SL_WCS', 0), r.get(col_b_ct_loai, '')), axis=1)
+            df_dt.insert(0, 'STT', range(1, len(df_dt) + 1))
+            cols_dt = [c for c in [
+                'STT', col_b_ct_lsc, 'Biển số', 'Cố vấn dịch vụ', col_b_ct_mavt, col_b_mota, col_b_ct_loai,
+                'SL_DMS_STR', 'SL_WCS_STR', 'Tiền xưởng (DMS)', 'Tien_WCS', 'Ngày_Duyệt_Format',
+                'Ghi chú kiểm soát', 'WCS Số Kỳ Cụ Thể', 'Ngày Kỳ Phê Duyệt', 'Trạng Thái Chuẩn'
+            ] if c in df_dt.columns]
+            st.dataframe(df_dt[cols_dt], use_container_width=True, hide_index=True, height=580, column_config={
                 "Biển số": st.column_config.TextColumn("Biển số", width="small"),
-                "Cố vấn dịch vụ": st.column_config.TextColumn("Cố vấn dịch vụ", width="medium"),
-                col_b_ct_mavt: st.column_config.TextColumn("Mã sản phẩm", width="medium"),
-                col_b_mota: st.column_config.TextColumn("Mô tả sản phẩm", width="large"),
-                "SL_DMS": st.column_config.TextColumn("SL DMS", width="small"),
-                "SL_WCS": st.column_config.TextColumn("SL WCS", width="small"),
+                "SL_DMS_STR": st.column_config.TextColumn("SL DMS", width="small"),
+                "SL_WCS_STR": st.column_config.TextColumn("SL WCS", width="small"),
                 "Tiền xưởng (DMS)": st.column_config.NumberColumn(format="%,d đ", width="medium"),
                 "Tien_WCS": st.column_config.NumberColumn(format="%,d đ", width="medium"),
-                "WCS Số Kỳ Cụ Thể": st.column_config.TextColumn("Bảng Kê / Kỳ Duyệt", width="large"),
-                "Ngày Kỳ Phê Duyệt": st.column_config.TextColumn("Khoảng Ngày Kỳ", width="medium"),
-                "Trạng Thái Chuẩn": st.column_config.TextColumn("Trạng Thái", width="medium")
-            }
-            st_styled_dt = df_dt_view.style.map(to_mau_trang_thai, subset=['Trạng Thái Chuẩn'])
-            st.dataframe(st_styled_dt, use_container_width=True, hide_index=True, column_config=cfg_b_dt, height=580)
+            })
         else:
             st.info("Không có dữ liệu chi tiết.")
 
-    # TAB 7: CHI TIẾT TỪNG DÒNG BỎ QUA
     with t_b_ignore:
         st.markdown("#### ⚪ Chi Tiết Các Hạng Mục Bỏ Qua & Hãng Không Duyệt (Xưởng Tự Chịu)")
         c_in_ig, c_in_vt, c_btn_ig = st.columns([4.5, 3.0, 2.5])
         with c_in_ig:
-            nhap_lsc_bo_qua = st.text_input(
-                "⚡ Nhập mã LSC:",
-                placeholder="VD: C23401-WO-261010-0041 hoặc 261010-0041",
-                key="input_nhanh_bo_qua"
-            )
+            nhap_lsc_bo_qua = st.text_input("⚡ Nhập mã LSC:", placeholder="VD: C23401-WO-261010-0041", key="input_nhanh_bo_qua")
         with c_in_vt:
-            nhap_vt_bo_qua = st.text_input(
-                "Mã phụ tùng/công (bỏ trống = cả lệnh):",
-                placeholder="VD: FLU20050003",
-                key="input_nhanh_vt_bo_qua"
-            )
+            nhap_vt_bo_qua = st.text_input("Mã phụ tùng/công (bỏ trống = cả lệnh):", placeholder="VD: FLU20050003", key="input_nhanh_vt_bo_qua")
         with c_btn_ig:
             st.markdown("<div style='height:28px;'></div>", unsafe_allow_html=True)
             if st.button("➕ Gán nhãn Bỏ Qua", type="primary", use_container_width=True):
                 if nhap_lsc_bo_qua.strip():
                     key_lsc = norm_lsc_key(nhap_lsc_bo_qua)
                     key_vt = norm_lsc_key(nhap_vt_bo_qua) if nhap_vt_bo_qua.strip() else ""
-
                     mask_lsc = df_bh_m['lsc_norm'].astype(str).str.contains(key_lsc, na=False)
-                    if key_vt:
-                        mask_target = mask_lsc & (df_bh_m[col_b_ct_mavt].apply(norm_lsc_key) == key_vt)
-                    else:
-                        mask_target = mask_lsc
-
+                    mask_target = (mask_lsc & (df_bh_m['mavt_norm'] == key_vt)) if key_vt else mask_lsc
                     if mask_target.any():
-                        if not key_vt:
+                        if key_vt:
+                            for l_k, v_k in zip(df_bh_m.loc[mask_target, 'lsc_norm'], df_bh_m.loc[mask_target, 'mavt_norm']):
+                                st.session_state.ds_bo_qua_pair.add((l_k, v_k))
+                        else:
                             for m_norm in df_bh_m.loc[mask_target, 'lsc_norm'].unique():
                                 st.session_state.ds_bo_qua.add(m_norm)
                         df_bh_m.loc[mask_target, 'Nhãn Trạng Thái'] = 'BỎ QUA (Không theo dõi)'
                         df_bh_m.loc[mask_target, 'WCS Số Kỳ Cụ Thể'] = ''
                         try:
                             luu_gsheet_bao_hanh_an_toan(df_bh_m)
+                            st.session_state["gsheet_bh_cache_df"] = df_bh_m.copy()
                             st.toast("✅ Đã lưu trạng thái Bỏ Qua lên Google Sheets!", icon="🚀")
                         except Exception as e_save:
                             st.warning(f"Lưu bộ nhớ tạm: {e_save}")
-                        msg_ok = f"{nhap_lsc_bo_qua} - mã {nhap_vt_bo_qua}" if key_vt else nhap_lsc_bo_qua
-                        st.success(f"Đã gán nhãn BỎ QUA thành công cho: {msg_ok}")
                         st.rerun()
                     else:
                         st.error("❌ Không tìm thấy lệnh / mã phụ tùng tương ứng!")
-                else:
-                    st.warning("Vui lòng nhập mã lệnh sửa chữa!")
 
-        df_b_ignored = df_bh_m[
-            df_bh_m['lsc_norm'].isin(st.session_state.ds_bo_qua) |
-            (df_bh_m['Trạng Thái Chuẩn'] == TT_BO_QUA)
-        ].copy()
+        pair_mask = pd.Series([(l, v) in st.session_state.ds_bo_qua_pair for l, v in zip(df_bh_m['lsc_norm'], df_bh_m['mavt_norm'])], index=df_bh_m.index)
+        df_b_ignored = df_bh_m[df_bh_m['lsc_norm'].isin(st.session_state.ds_bo_qua) | pair_mask | (df_bh_m['Trạng Thái Chuẩn'] == TT_BO_QUA)].copy()
 
         if not df_b_ignored.empty:
-            df_b_ignored['SL_DMS'] = df_b_ignored['SL_DMS'].apply(format_sl_gio)
+            df_b_ignored['_row_idx'] = df_b_ignored.index
+            df_b_ignored['🗑️ Xóa'] = False
+            df_b_ignored['SL_DMS_STR'] = df_b_ignored.apply(lambda r: format_sl_co_don_vi(r.get('SL_DMS', 0), r.get(col_b_ct_loai, '')), axis=1)
             df_b_ignored.insert(0, 'STT', range(1, len(df_b_ignored) + 1))
-            cols_ig_view = [
-                'STT', col_b_ct_lsc, 'Biển số', 'Cố vấn dịch vụ',
-                col_b_ct_loai, col_b_ct_mavt, col_b_mota, 'SL_DMS',
-                'Tiền xưởng (DMS)', 'Nhãn Trạng Thái'
-            ]
-            cfg_ig_view = {
-                "STT": st.column_config.NumberColumn("STT", width="small"),
-                col_b_ct_lsc: st.column_config.TextColumn("Lệnh sửa chữa", width="medium"),
-                "Biển số": st.column_config.TextColumn("Biển số", width="small"),
-                "Cố vấn dịch vụ": st.column_config.TextColumn("Cố vấn dịch vụ", width="medium"),
-                col_b_ct_loai: st.column_config.TextColumn("Phân loại", width="small"),
-                col_b_ct_mavt: st.column_config.TextColumn("Mã sản phẩm", width="medium"),
-                col_b_mota: st.column_config.TextColumn("Tên công việc / Mô tả phụ tùng", width="large"),
-                "SL_DMS": st.column_config.TextColumn("SL / Giờ", width="small"),
-                "Tiền xưởng (DMS)": st.column_config.NumberColumn("Tiền xưởng (no VAT)", format="%,d đ", width="medium"),
-                "Nhãn Trạng Thái": st.column_config.TextColumn("Lý do / Trạng thái", width="large")
-            }
-            st.dataframe(
-                df_b_ignored[[c for c in cols_ig_view if c in df_b_ignored.columns]],
+            cols_ig = [c for c in ['🗑️ Xóa', '_row_idx', 'STT', col_b_ct_lsc, 'Biển số', 'Cố vấn dịch vụ', col_b_ct_loai, col_b_ct_mavt, col_b_mota, 'SL_DMS_STR', 'Tiền xưởng (DMS)', 'Nguồn nhãn', 'Nhãn Trạng Thái'] if c in df_b_ignored.columns]
+            edited_ig = st.data_editor(
+                df_b_ignored[cols_ig],
                 use_container_width=True,
                 hide_index=True,
-                column_config=cfg_ig_view,
-                height=520
+                height=500,
+                key="editor_bo_qua_thung_rac",
+                column_config={
+                    "🗑️ Xóa": st.column_config.CheckboxColumn("🗑️ Xóa", width="small"),
+                    "_row_idx": None,
+                    "Biển số": st.column_config.TextColumn("Biển số", width="small", disabled=True),
+                    "SL_DMS_STR": st.column_config.TextColumn("SL / Giờ", width="small", disabled=True),
+                    "Tiền xưởng (DMS)": st.column_config.NumberColumn("Tiền xưởng (no VAT)", format="%,d đ", width="medium", disabled=True),
+                }
             )
+            rows_to_restore = edited_ig[edited_ig['🗑️ Xóa'] == True]
+            if st.button(f"🗑️ Gỡ {len(rows_to_restore)} dòng khỏi Bỏ Qua", disabled=rows_to_restore.empty):
+                for _, r_del in rows_to_restore.iterrows():
+                    r_idx = int(r_del['_row_idx'])
+                    if r_idx not in df_bh_m.index:
+                        continue
+                    l_norm = df_bh_m.at[r_idx, 'lsc_norm']
+                    v_norm = df_bh_m.at[r_idx, 'mavt_norm']
+                    st.session_state.ds_bo_qua.discard(l_norm)
+                    st.session_state.ds_bo_qua_pair.discard((l_norm, v_norm))
+                    tien_wcs = clean_num_bh(df_bh_m.at[r_idx, 'Tien_WCS'])
+                    ngay_d = str(df_bh_m.at[r_idx, 'Ngày_Duyệt_Format'])
+                    if tien_wcs > 0:
+                        df_bh_m.at[r_idx, 'Nhãn Trạng Thái'] = 'ĐÃ DUYỆT (Chốt Bảng Kê WCS)'
+                    elif ngay_d and ngay_d not in ['Chưa duyệt', '']:
+                        ky_t = tinh_ky_quyet_toan_bh(ngay_d.split(',')[0].strip())
+                        df_bh_m.at[r_idx, 'Nhãn Trạng Thái'] = f"ĐÃ DUYỆT CỔNG ({chuan_hoa_ky_thang(ky_t)})"
+                    else:
+                        df_bh_m.at[r_idx, 'Nhãn Trạng Thái'] = 'CHƯA UP ĐỀ XUẤT BẢO HÀNH'
+                df_bh_m['WCS Số Kỳ Cụ Thể'] = df_bh_m.apply(_cap_nhat_ky_neu_bi_sai, axis=1)
+                try:
+                    luu_gsheet_bao_hanh_an_toan(df_bh_m)
+                    st.session_state["gsheet_bh_cache_df"] = df_bh_m.copy()
+                except Exception as e_save:
+                    st.warning(f"Lưu bộ nhớ tạm: {e_save}")
+                st.rerun()
         else:
-            st.info("Chưa có lệnh nào được gán nhãn Bỏ qua hoặc Không duyệt.")
+            st.info("Chưa có hạng mục nào trong danh sách Bỏ qua.")
 
-    # TAB 8: HÓA ĐƠN XUẤT NHÀ MÁY
     with t_b_inv:
-        st.markdown(f"#### 🧾 Hóa Đơn Xuất Nhà Máy ({sel_b_ky})")
-        df_b_inv_target = df_b_filtered[
-            (~df_b_filtered.apply(la_dong_khong_claim, axis=1)) &
-            (
-                (df_b_filtered['Kỳ_Tính_Toán_DXBH'] != 'Chưa duyệt') |
-                (~df_b_filtered['WCS Số Kỳ Cụ Thể'].isin(['Chưa duyệt', '']))
-            )
-        ].copy()
-
-        if not df_b_inv_target.empty:
-            df_b_inv_target = chuan_hoa_cot_hd(df_b_inv_target)
-
-            df_b_inv_summary = df_b_inv_target.groupby(['lsc_norm', col_b_ct_lsc], as_index=False).agg({
-                'Biển số': 'first',
-                'Cố vấn dịch vụ': 'first',
+        df_inv = df_b_filtered[~df_b_filtered.apply(la_dong_khong_claim, axis=1)].copy()
+        if not df_inv.empty:
+            df_inv_sum = df_inv.groupby(['lsc_norm', col_b_ct_lsc], as_index=False).agg({
+                'Biển số': 'first', 'Cố vấn dịch vụ': 'first',
                 'WCS Số Kỳ Cụ Thể': lambda x: gop_wcs_khac_nhau(x, max_khac_nhau=3, an_khi_giong_nhau=False),
-                'Ngày Kỳ Phê Duyệt': lambda x: " | ".join(sorted(set(
-                    str(v).strip() for v in x
-                    if pd.notna(v) and str(v).strip() not in ['', 'nan', 'None']
-                ))),
+                'Ngày Kỳ Phê Duyệt': lambda x: " | ".join(sorted(set(str(v) for v in x if str(v).strip()))),
                 col_b_ct_mavt: 'count',
                 'Tien_WCS': lambda x: sum(clean_num_bh(v) for v in x),
                 'Tien_DXBH': 'sum',
-                'Số HĐ': lambda x: next((clean_hd_val(v) for v in x if clean_hd_val(v) != ''), ''),
-                'Ngày HĐ': lambda x: next((clean_hd_val(v) for v in x if clean_hd_val(v) != ''), ''),
+                'Số HĐ': lambda x: next((clean_text_strict(v) for v in x if clean_text_strict(v)), ''),
+                'Ngày HĐ': lambda x: next((clean_text_strict(v) for v in x if clean_text_strict(v)), ''),
             })
-
-            df_b_inv_summary['Tiền Quyết Toán'] = df_b_inv_summary.apply(
-                lambda r: r['Tien_WCS'] if r['Tien_WCS'] > 0 else (r['Tien_DXBH'] if r['Tien_DXBH'] > 0 else master_bh_lookup.get(r['lsc_norm'], {}).get('tien_bh', 0)), axis=1
-            )
-            df_b_inv_summary.insert(0, 'STT', range(1, len(df_b_inv_summary) + 1))
-
-            c_in1, c_in2, c_in3, c_btn = st.columns([2.3, 2.2, 3.2, 2.3])
-            with c_in1:
-                so_hd_b = st.text_input("Số HĐ áp dụng nhanh:", placeholder="VD: 0001234", key="b_in_shd")
-            with c_in2:
-                ngay_hd_b = st.text_input("Ngày xuất HĐ:", placeholder="VD: 25/09/2026", key="b_in_nhd")
-            with c_in3:
-                noidung_hd_b = st.text_input("Nội dung HĐ:", value=f"Chi phí bảo hành Ô tô {sel_b_ky}", key="b_in_nd")
-
-            if so_hd_b:
-                df_b_inv_summary['Số HĐ'] = so_hd_b
-            if ngay_hd_b:
-                df_b_inv_summary['Ngày HĐ'] = ngay_hd_b
-            df_b_inv_summary['Nội Dung'] = noidung_hd_b
-
-            cnt_co_shd = int((df_b_inv_summary['Số HĐ'].astype(str).str.strip() != '').sum())
-            st.caption(f"📌 Đã nhận diện **{cnt_co_shd}/{len(df_b_inv_summary)} lệnh** có Số HĐ trong dữ liệu đang lọc.")
-
-            cfg_b_inv = {
-                "STT": st.column_config.NumberColumn("STT", width="small", disabled=True),
-                col_b_ct_lsc: st.column_config.TextColumn("Lệnh sửa chữa", width="medium", disabled=True),
-                "Biển số": st.column_config.TextColumn("Biển số", width="small", disabled=True),
-                "Cố vấn dịch vụ": st.column_config.TextColumn("Cố vấn dịch vụ", width="medium", disabled=True),
-                "WCS Số Kỳ Cụ Thể": st.column_config.TextColumn("Bảng kê / Kỳ", width="large", disabled=True),
-                "Ngày Kỳ Phê Duyệt": st.column_config.TextColumn("Khoảng Ngày Kỳ", width="medium", disabled=True),
-                col_b_ct_mavt: st.column_config.NumberColumn("Số mục", width="small", disabled=True),
-                "Tiền Quyết Toán": st.column_config.NumberColumn("Tiền Quyết Toán", format="%,d đ", width="medium", disabled=True),
-                "Số HĐ": st.column_config.TextColumn("Số HĐ (Sửa trực tiếp)", width="medium"),
-                "Ngày HĐ": st.column_config.TextColumn("Ngày HĐ (Sửa trực tiếp)", width="medium"),
-                "Nội Dung": st.column_config.TextColumn("Nội Dung", width="large", disabled=True)
-            }
-            cols_b_inv_show = ['STT', col_b_ct_lsc, 'Biển số', 'Cố vấn dịch vụ', 'WCS Số Kỳ Cụ Thể', 'Ngày Kỳ Phê Duyệt', col_b_ct_mavt, 'Tiền Quyết Toán', 'Số HĐ', 'Ngày HĐ', 'Nội Dung']
-
-            edited_inv_df = st.data_editor(
-                df_b_inv_summary[[c for c in cols_b_inv_show if c in df_b_inv_summary.columns]],
+            df_inv_sum['Tiền Quyết Toán'] = df_inv_sum.apply(lambda r: r['Tien_WCS'] or r['Tien_DXBH'] or master_bh_lookup.get(r['lsc_norm'], {}).get('tien_bh', 0), axis=1)
+            df_inv_sum.insert(0, 'STT', range(1, len(df_inv_sum) + 1))
+            edited_inv = st.data_editor(
+                df_inv_sum,
                 use_container_width=True,
                 hide_index=True,
-                column_config=cfg_b_inv,
+                height=520,
                 key=f"editor_hoa_don_bh_{sel_b_ky}",
-                height=520
+                column_config={
+                    "Biển số": st.column_config.TextColumn("Biển số", width="small", disabled=True),
+                    "Tiền Quyết Toán": st.column_config.NumberColumn(format="%,d đ", width="medium", disabled=True),
+                }
             )
-
-            with c_btn:
-                st.markdown("<div style='height:28px;'></div>", unsafe_allow_html=True)
-                if st.button("☁️ Lưu Hóa Đơn Lên Sheets", type="primary", use_container_width=True):
-                    with st.spinner("⏳ Đang lưu số HĐ vào Google Sheets..."):
-                        map_shd = edited_inv_df.set_index(col_b_ct_lsc)['Số HĐ'].to_dict()
-                        map_nhd = edited_inv_df.set_index(col_b_ct_lsc)['Ngày HĐ'].to_dict()
-
-                        if 'Số HĐ' not in df_bh_m.columns:
-                            df_bh_m['Số HĐ'] = ""
-                        if 'Ngày HĐ' not in df_bh_m.columns:
-                            df_bh_m['Ngày HĐ'] = ""
-
-                        for idx_r, r_val in df_bh_m.iterrows():
-                            lsc_k = r_val.get(col_b_ct_lsc)
-                            if lsc_k in map_shd and str(map_shd[lsc_k]).strip():
-                                df_bh_m.at[idx_r, 'Số HĐ'] = map_shd[lsc_k]
-                                df_bh_m.at[idx_r, 'Ngày HĐ'] = map_nhd.get(lsc_k, '')
-
-                        luu_gsheet_bao_hanh_an_toan(df_bh_m)
-                        st.success("✅ Đã lưu thành công Số HĐ vào Google Sheets!")
-                        st.rerun()
+            if st.button("☁️ Lưu Hóa Đơn Lên Sheets", type="primary"):
+                map_shd = edited_inv.set_index(col_b_ct_lsc)['Số HĐ'].to_dict()
+                map_nhd = edited_inv.set_index(col_b_ct_lsc)['Ngày HĐ'].to_dict()
+                for idx_r, r_val in df_bh_m.iterrows():
+                    lsc_k = r_val.get(col_b_ct_lsc)
+                    if lsc_k in map_shd and str(map_shd[lsc_k]).strip():
+                        df_bh_m.at[idx_r, 'Số HĐ'] = clean_text_strict(map_shd[lsc_k])
+                        df_bh_m.at[idx_r, 'Ngày HĐ'] = clean_text_strict(map_nhd.get(lsc_k, ''))
+                luu_gsheet_bao_hanh_an_toan(df_bh_m)
+                st.session_state["gsheet_bh_cache_df"] = df_bh_m.copy()
+                st.success("✅ Đã lưu Số HĐ lên Google Sheets!")
+                st.rerun()
         else:
-            st.info("Không có dữ liệu hóa đơn bảo hành cho kỳ này.")
+            st.info("Không có dữ liệu hóa đơn cho kỳ này.")
 else:
-    st.info("👈 Chưa có dữ liệu trên `ChiTiet_BaoHanh`. Hãy mở thanh **Sidebar bên trái** để nạp các tệp (`chitietlenh` + `dexuatbaohanh` + `WCS`).")
+    st.info("👈 Chưa có dữ liệu trên `ChiTiet_BaoHanh`. Hãy mở Sidebar bên trái để nạp tệp.")
