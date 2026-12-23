@@ -274,18 +274,6 @@ def doc_file_linh_hoat(file_obj):
         except Exception:
             pass
 
-if up_bh_wcs is not None and df_bh_active is not None and not df_bh_active.empty:
-    wcs_sig = f"{up_bh_wcs.name}_{up_bh_wcs.size}"
-    if st.session_state.get("last_wcs_only_sig") != wcs_sig:
-        try:
-            with st.spinner(f"⏳ Đang đối soát độc lập bảng kê {up_bh_wcs.name}..."):
-                df_bh_active = ap_dung_wcs_len_df(df_bh_active, up_bh_wcs)
-                st.session_state["gsheet_bh_cache_df"] = df_bh_active.copy()
-                st.session_state["last_wcs_only_sig"] = wcs_sig
-                st.toast(f"✅ Đã áp dụng {up_bh_wcs.name} (nối lũy kế WCS & đếm mục/WO).", icon="🛡️")
-        except Exception as e_wcs_only:
-            st.warning(f"⚠️ Lỗi khi áp dụng WCS độc lập: {e_wcs_only}")
-
     encodings = ['utf-8-sig', 'utf-8', 'utf-16', 'utf-16le', 'utf-16be', 'cp1252', 'latin1']
     for enc in encodings:
         try:
@@ -1267,6 +1255,18 @@ if df_bh_active is None:
                     st.session_state["gsheet_bh_cache_df"] = df_bh_active.copy()
         except Exception:
             pass
+
+if up_bh_wcs is not None and df_bh_active is not None and not df_bh_active.empty:
+    wcs_sig = f"{up_bh_wcs.name}_{up_bh_wcs.size}"
+    if st.session_state.get("last_wcs_only_sig") != wcs_sig:
+        try:
+            with st.spinner(f"⏳ Đang đối soát độc lập bảng kê {up_bh_wcs.name}..."):
+                df_bh_active = ap_dung_wcs_len_df(df_bh_active, up_bh_wcs)
+                st.session_state["gsheet_bh_cache_df"] = df_bh_active.copy()
+                st.session_state["last_wcs_only_sig"] = wcs_sig
+                st.toast(f"✅ Đã áp dụng {up_bh_wcs.name} (nối lũy kế WCS & đếm mục/WO).", icon="🛡️")
+        except Exception as e_wcs_only:
+            st.warning(f"⚠️ Lỗi khi áp dụng WCS độc lập: {e_wcs_only}")
 
 if df_bh_active is not None and not df_bh_active.empty:
     col_b_ct_lsc = next((c for c in df_bh_active.columns if 'lệnh sửa chữa' in c.lower()), 'Lệnh sửa chữa')
