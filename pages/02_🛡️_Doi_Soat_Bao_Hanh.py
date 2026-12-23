@@ -274,6 +274,18 @@ def doc_file_linh_hoat(file_obj):
         except Exception:
             pass
 
+if up_bh_wcs is not None and df_bh_active is not None and not df_bh_active.empty:
+    wcs_sig = f"{up_bh_wcs.name}_{up_bh_wcs.size}"
+    if st.session_state.get("last_wcs_only_sig") != wcs_sig:
+        try:
+            with st.spinner(f"⏳ Đang đối soát độc lập bảng kê {up_bh_wcs.name}..."):
+                df_bh_active = ap_dung_wcs_len_df(df_bh_active, up_bh_wcs)
+                st.session_state["gsheet_bh_cache_df"] = df_bh_active.copy()
+                st.session_state["last_wcs_only_sig"] = wcs_sig
+                st.toast(f"✅ Đã áp dụng {up_bh_wcs.name} (nối lũy kế WCS & đếm mục/WO).", icon="🛡️")
+        except Exception as e_wcs_only:
+            st.warning(f"⚠️ Lỗi khi áp dụng WCS độc lập: {e_wcs_only}")
+
     encodings = ['utf-8-sig', 'utf-8', 'utf-16', 'utf-16le', 'utf-16be', 'cp1252', 'latin1']
     for enc in encodings:
         try:
@@ -784,6 +796,121 @@ if not df_master_ref.empty and 'lsc_norm' in df_master_ref.columns:
             'tien_bh': tien_bh_m
         }
 
+
+def ap_dung_wcs_len_df(df_base, up_wcs):
+    """Áp dụng file bảng kê WCS (độc lập hoặc kèm bộ tệp) lên df_base theo (lsc_norm, mavt_norm) và nối lũy kế mã WCS bằng ' + '."""
+    if df_base is None or df_base.empty or up_wcs is None:
+        return df_base
+
+    if up_wcs.name.lower().endswith(('.xlsx', '.xls')):
+        xls_w = pd.ExcelFile(io.BytesIO(up_wcs.getvalue()))
+        sheet_w_target = 'Chi tiết_Đối soát' if 'Chi tiết_Đối soát' in xls_w.sheet_names else xls_w.sheet_names[0]
+        df_wcs_raw = pd.read_excel(xls_w, sheet_name=sheet_w_target, dtype=str)
+    else:
+        df_wcs_raw = doc_file_linh_hoat(up_wcs)
+
+    if df_wcs_raw is None or df_wcs_raw.empty:
+        return df_base
+
+    df_wcs_raw.columns = [str(c).strip() for c in df_wcs_raw.columns]
+    col_wcs_wo = next((c for c in df_wcs_raw.columns if c.upper() == 'WO' or 'lệnh' in c.lower()), 'WO')
+    col_wcs_mat = next((c for c in df_wcs_raw.columns if 'material1' in c.lower() or 'mã vật tư' in c.lower() or 'mã sản phẩm' in c.lower()), 'Material1')
+    col_wcs_sl = next((c for c in df_wcs_raw.columns if c.upper() == 'SL' or 'số lượng' in c.lower()), 'SL')
+    col_wcs_amt = next((c for c in df_wcs_raw.columns if c.lower() == 'amount' or 'amount' in c.lower() or 'tiền' in c.lower()), 'Amount')
+    col_wcs_bk = next((c for c in df_wcs_raw.columns if 'số bảng kê' in c.lower() or 'mã đl' in c.lower() or 'wcs' in c.lower()), 'Mã ĐL & Số bảng kê')
+
+    df_wcs_raw['lsc_norm'] = df_wcs_raw[col_wcs_wo].apply(norm_lsc_key)
+    df_wcs_raw['mavt_norm'] = df_wcs_raw[col_wcs_mat].apply(norm_lsc_key)
+    df_wcs_raw['SL_WCS_NEW'] = lam_sach_cot_sl_gsheet(df_wcs_raw[col_wcs_sl]) if col_wcs_sl in df_wcs_raw.columns else 0.0
+    df_wcs_raw['Tien_WCS_NEW'] = df_wcs_raw[col_wcs_amt].apply(clean_num_bh) if col_wcs_amt in df_wcs_raw.columns else 0.0
+
+    def _extract_codes(v):
+        return trich_xuat_ma_wcs(v)
+
+    wcs_codes_by_pair = {}
+    wcs_codes_by_wo = {}
+    wcs_sl_by_pair = {}
+    wcs_amt_by_pair = {}
+
+    for _, r in df_wcs_raw.iterrows():
+        wo_k = r['lsc_norm']
+        mat_k = r['mavt_norm']
+        if not wo_k:
+            continue
+        codes = _extract_codes(r.get(col_wcs_bk, ''))
+        if codes:
+            b_wo = wcs_codes_by_wo.setdefault(wo_k, [])
+            for c in codes:
+                if c not in b_wo:
+                    b_wo.append(c)
+        if mat_k:
+            pair = (wo_k, mat_k)
+            wcs_sl_by_pair[pair] = wcs_sl_by_pair.get(pair, 0.0) + clean_num_bh(r.get('SL_WCS_NEW', 0.0), is_sl=True)
+            wcs_amt_by_pair[pair] = wcs_amt_by_pair.get(pair, 0.0) + clean_num_bh(r.get('Tien_WCS_NEW', 0.0))
+            if codes:
+                b_p = wcs_codes_by_pair.setdefault(pair, [])
+                for c in codes:
+                    if c not in b_p:
+                        b_p.append(c)
+
+    df_out = df_base.copy()
+    col_lsc = next((c for c in df_out.columns if 'lệnh sửa chữa' in c.lower()), 'Lệnh sửa chữa')
+    col_mavt = next((c for c in df_out.columns if 'mã sản phẩm' in c.lower() or 'mã vật tư' in c.lower()), 'Mã sản phẩm')
+    df_out['lsc_norm'] = df_out[col_lsc].apply(norm_lsc_key)
+    df_out['mavt_norm'] = df_out[col_mavt].apply(norm_lsc_key)
+
+    if 'SL_WCS' not in df_out.columns:
+        df_out['SL_WCS'] = 0.0
+    if 'Tien_WCS' not in df_out.columns:
+        df_out['Tien_WCS'] = 0.0
+    if 'WCS Số Kỳ Cụ Thể' not in df_out.columns:
+        df_out['WCS Số Kỳ Cụ Thể'] = ''
+
+    # Đếm tổng mục & mục đã khớp WCS theo WO (không so tiền bán lẻ/buôn)
+    wo_total_map = {}
+    wo_matched_map = {}
+    for wo_k, grp in df_out.groupby('lsc_norm', sort=False):
+        active_grp = grp[~grp.apply(la_dong_khong_claim, axis=1)]
+        target_grp = active_grp if not active_grp.empty else grp
+        pairs = [(wo_k, v) for v in target_grp['mavt_norm'] if v]
+        wo_total_map[wo_k] = len(pairs)
+        wo_matched_map[wo_k] = sum(1 for p in pairs if p in wcs_amt_by_pair or p in wcs_codes_by_pair)
+
+    for idx, r in df_out.iterrows():
+        if la_dong_khong_claim(r):
+            df_out.at[idx, 'WCS Số Kỳ Cụ Thể'] = ''
+            continue
+        wo_k = r['lsc_norm']
+        mat_k = r['mavt_norm']
+        pair = (wo_k, mat_k)
+
+        codes_cu = []
+        for c in trich_xuat_ma_wcs(r.get('WCS Số Kỳ Cụ Thể', '')):
+            if c not in codes_cu:
+                codes_cu.append(c)
+        for c in wcs_codes_by_pair.get(pair, wcs_codes_by_wo.get(wo_k, [])):
+            if c not in codes_cu:
+                codes_cu.append(c)
+
+        matched = pair in wcs_amt_by_pair or pair in wcs_codes_by_pair
+        if matched:
+            df_out.at[idx, 'SL_WCS'] = wcs_sl_by_pair.get(pair, clean_num_bh(r.get('SL_WCS', 0.0), is_sl=True))
+            df_out.at[idx, 'Tien_WCS'] = wcs_amt_by_pair.get(pair, clean_num_bh(r.get('Tien_WCS', 0.0)))
+            cur_nhan = str(r.get('Nhãn Trạng Thái', '')).lower()
+            if 'bỏ qua' not in cur_nhan and 'không claim' not in cur_nhan:
+                df_out.at[idx, 'Nhãn Trạng Thái'] = 'ĐÃ DUYỆT (Chốt Bảng Kê WCS)'
+
+        tot_m = wo_total_map.get(wo_k, 0)
+        ok_m = wo_matched_map.get(wo_k, 0)
+        if codes_cu:
+            chain = ' + '.join(codes_cu)
+            if tot_m > 0 and ok_m < tot_m:
+                df_out.at[idx, 'WCS Số Kỳ Cụ Thể'] = f"{chain} ({ok_m}/{tot_m} mục)"
+            else:
+                df_out.at[idx, 'WCS Số Kỳ Cụ Thể'] = chain
+
+    return df_out
+
 def ap_dung_dong_bo_tu_master(df_target):
     if df_target is None or df_target.empty or not master_bh_lookup:
         return df_target
@@ -854,10 +981,18 @@ with st.sidebar:
     with st.expander("➕ Tệp tùy chọn (Database Tổng)", expanded=False):
         up_bh_db = st.file_uploader("1. Database Tổng (mặc định lấy MasterData)", type=['csv', 'xlsx', 'xls'], key="bh_up_db")
 
+    if up_bh_wcs is not None and "gsheet_bh_cache_df" in st.session_state and not st.session_state["gsheet_bh_cache_df"].empty:
+        if st.button("☁️ Lưu kết quả WCS lên Sheets", use_container_width=True):
+            try:
+                luu_gsheet_bao_hanh_an_toan(st.session_state["gsheet_bh_cache_df"])
+                st.success("✅ Đã lưu WCS lên ChiTiet_BaoHanh!")
+            except Exception as e_sw:
+                st.error(f"❌ Lỗi lưu WCS: {e_sw}")
     st.divider()
     if st.button("🔄 Làm mới dữ liệu từ Google Sheets", use_container_width=True):
         st.cache_data.clear()
         st.session_state.pop("gsheet_bh_cache_df", None)
+        st.session_state.pop("last_wcs_only_sig", None)
         st.rerun()
 
 # ==============================================================================
