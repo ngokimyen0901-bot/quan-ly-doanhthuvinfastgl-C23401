@@ -310,25 +310,41 @@ def clean_text_strict(v):
         s = s[:-2]
     return s
 
-def clean_num_bh(val):
-    """Hàm ép số an toàn: hỗ trợ cả 2,768,394 lẫn 2.768.394 lẫn số thực."""
+def clean_num_bh(val, is_sl=False):
+    """Hàm ép số an toàn: phân biệt rõ dấu phẩy/chấm thập phân vs phân cách nghìn."""
     if pd.isna(val) or val is None:
         return 0.0
     if isinstance(val, (int, float, np.integer, np.floating)):
         if np.isnan(val) or np.isinf(val):
             return 0.0
         return float(val)
+
     s = str(val).replace('đ', '').replace('₫', '').replace(' ', '').strip()
     if not s or s.lower() in ['nan', 'none', 'nat', '-']:
         return 0.0
     if re.match(r'^\d+(\.\d+)?[eE][+-]?\d+$', s):
         return 0.0
-    if '.' in s and ',' not in s:
+
+    if '.' in s and ',' in s:
+        if s.rfind(',') > s.rfind('.'):
+            s = s.replace('.', '').replace(',', '.')
+        else:
+            s = s.replace(',', '')
+    elif '.' in s:
         parts = s.split('.')
-        if len(parts) > 2 or (len(parts) == 2 and len(parts[1]) == 3 and parts[0].isdigit()):
-            s = s.replace('.', '')
-    else:
-        s = s.replace(',', '')
+        if len(parts) > 2 and all(len(p) == 3 for p in parts[1:]):
+            s = ''.join(parts)
+        elif not is_sl and len(parts) == 2 and len(parts[1]) == 3 and parts[0].isdigit():
+            s = ''.join(parts)
+    elif ',' in s:
+        parts = s.split(',')
+        if len(parts) > 2 and all(len(p) == 3 for p in parts[1:]):
+            s = ''.join(parts)
+        elif not is_sl and len(parts) == 2 and len(parts[1]) == 3 and parts[0].isdigit():
+            s = ''.join(parts)
+        else:
+            s = s.replace(',', '.')
+
     try:
         num = float(s)
         return 0.0 if (np.isnan(num) or np.isinf(num)) else num
@@ -345,7 +361,7 @@ def lam_sach_cot_sl_gsheet(series_s):
         s = str(v).strip()
         if not s or is_datetime_like_sl(s):
             return 0.0
-        return clean_num_bh(s)
+        return clean_num_bh(s, is_sl=True)
     return series_s.apply(_one)
 
 def format_sl_gio(val):
@@ -355,7 +371,7 @@ def format_sl_gio(val):
     s = str(val).strip()
     if not s or s.lower() in ['nan', 'none', 'nat', '-'] or is_datetime_like_sl(s):
         return "0"
-    num = clean_num_bh(s)
+    num = clean_num_bh(s, is_sl=True)
     if num == 0 and not re.match(r'^0([.,]0+)?$', s):
         return "0"
     if float(num).is_integer():
@@ -612,6 +628,29 @@ def chuan_hoa_cot_text(df_in):
     df_out['Số HĐ'] = df_out[col_shd_raw].apply(clean_text_strict) if col_shd_raw else ""
     df_out['Ngày HĐ'] = df_out[col_nhd_raw].apply(clean_text_strict) if col_nhd_raw else ""
     return df_out
+
+def to_mau_trang_thai(val):
+    s = str(val).lower()
+    if any(k in s for k in ['bỏ qua', 'không duyệt', 'từ chối', 'không claim']):
+        return 'background-color: #F1F5F9; color: #475569; font-weight: 600;'
+    if any(k in s for k in ['trả về', 'trả lại', 'chưa upload', 'chưa đề xuất', 'chưa tạo đề xuất', 'chưa up']):
+        return 'background-color: #FEE2E2; color: #B91C1C; font-weight: 700;'
+    if any(k in s for k in ['chờ', 'hậu kiểm', 'chưa duyệt']):
+        return 'background-color: #DBEAFE; color: #1D4ED8; font-weight: 600;'
+    if any(k in s for k in ['đã duyệt', 'đã phê duyệt', 'duyệt cổng']):
+        return 'background-color: #DCFCE7; color: #15803D; font-weight: 700;'
+    return ''
+
+def style_bac_thang(row):
+    if str(row.get('Phân loại', '')) == 'Lệnh tổng':
+        return ['background-color: #FEF3C7; color: #0F172A; font-weight: 700;' for _ in row]
+    styles = ['background-color: #FFFFFF; color: #475569;' for _ in row]
+    if 'Trạng thái' in row.index:
+        idx_tt = list(row.index).index('Trạng thái')
+        st_css = to_mau_trang_thai(row['Trạng thái'])
+        if st_css:
+            styles[idx_tt] = st_css
+    return styles
 
 def gop_cong_don_chi_tiet_bh(df_cu, df_moi, col_lsc, col_mavt, col_dx=""):
     if df_cu is None or df_cu.empty:
@@ -1356,8 +1395,9 @@ if df_bh_active is not None and not df_bh_active.empty:
             with c_t3:
                 b_dl, m_dl, e_dl = to_excel_download(df_g_show[cols_out])
                 st.download_button("📥 Xuất File", data=b_dl, file_name=f"baohanh_{tab_key}{e_dl}", mime=m_dl, use_container_width=True, key=f"dl_simple_{tab_key}")
+            st_view = df_g_show[cols_out].style.map(to_mau_trang_thai, subset=['Lý do / Trạng thái']) if len(df_g_show) <= 2500 else df_g_show[cols_out]
             st.dataframe(
-                df_g_show[cols_out],
+                st_view,
                 use_container_width=True,
                 hide_index=True,
                 height=table_height,
@@ -1398,8 +1438,9 @@ if df_bh_active is not None and not df_bh_active.empty:
             with c_t3:
                 b_dl, m_dl, e_dl = to_excel_download(df_tree_view)
                 st.download_button("📥 Xuất File", data=b_dl, file_name=f"baohanh_{tab_key}_chitiet{e_dl}", mime=m_dl, use_container_width=True, key=f"dl_tree_{tab_key}")
+            st_view = df_tree_view.style.apply(style_bac_thang, axis=1) if len(df_tree_view) <= 2500 else df_tree_view
             st.dataframe(
-                df_tree_view,
+                st_view,
                 use_container_width=True,
                 hide_index=True,
                 height=table_height,
@@ -1466,7 +1507,8 @@ if df_bh_active is not None and not df_bh_active.empty:
             })
             df_ro_grp['WCS Khác Nhau (2-3)'] = df_ro_grp['WCS Số Kỳ Cụ Thể'].apply(lambda s: gop_wcs_khac_nhau([s], max_khac_nhau=3, an_khi_giong_nhau=True))
             df_ro_grp.insert(0, 'STT', range(1, len(df_ro_grp) + 1))
-            st.dataframe(df_ro_grp, use_container_width=True, hide_index=True, height=580, column_config={"Biển số": st.column_config.TextColumn("Biển số", width="small")})
+            st_ro_view = df_ro_grp.style.map(to_mau_trang_thai, subset=['Trạng Thái Chuẩn']) if len(df_ro_grp) <= 2500 else df_ro_grp
+            st.dataframe(st_ro_view, use_container_width=True, hide_index=True, height=580, column_config={"Biển số": st.column_config.TextColumn("Biển số", width="small")})
         else:
             st.info("Không có dữ liệu phù hợp.")
 
@@ -1510,7 +1552,8 @@ if df_bh_active is not None and not df_bh_active.empty:
                 'SL_DMS_STR', 'SL_WCS_STR', 'Tiền xưởng (DMS)', 'Tien_WCS', 'Ngày_Duyệt_Format',
                 'Ghi chú kiểm soát', 'WCS Số Kỳ Cụ Thể', 'Ngày Kỳ Phê Duyệt', 'Trạng Thái Chuẩn'
             ] if c in df_dt.columns]
-            st.dataframe(df_dt[cols_dt], use_container_width=True, hide_index=True, height=580, column_config={
+            st_dt_view = df_dt[cols_dt].style.map(to_mau_trang_thai, subset=['Trạng Thái Chuẩn']) if len(df_dt) <= 2500 else df_dt[cols_dt]
+            st.dataframe(st_dt_view, use_container_width=True, hide_index=True, height=580, column_config={
                 "Biển số": st.column_config.TextColumn("Biển số", width="small"),
                 "SL_DMS_STR": st.column_config.TextColumn("SL DMS", width="small"),
                 "SL_WCS_STR": st.column_config.TextColumn("SL WCS", width="small"),
