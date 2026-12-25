@@ -468,6 +468,19 @@ def parse_lich_su_wcs_muc(raw_val):
         pass
     return {}
 
+
+def la_dong_da_huy_dms(r, col_dong_dong=None):
+    if col_dong_dong and col_dong_dong in r.index:
+        v = str(r.get(col_dong_dong, '') or '').strip().lower()
+        if any(k in v for k in ['hủy', 'huỷ', 'cancel', 'đã hủy', 'đã huỷ']):
+            return True
+    for c in ['Đóng dòng', 'Trạng thái dòng', 'Line status']:
+        if c in r.index:
+            v = str(r.get(c, '') or '').strip().lower()
+            if any(k in v for k in ['hủy', 'huỷ', 'cancel', 'đã hủy', 'đã huỷ']):
+                return True
+    return False
+
 def la_dong_khong_claim(r):
     nhan = str(r.get('Nhãn Trạng Thái', '') or '').lower()
     tt_dx = str(r.get('Trạng thái', '') or '').lower()
@@ -743,7 +756,12 @@ def gop_cong_don_chi_tiet_bh(df_cu, df_moi, col_lsc, col_mavt, col_dx=""):
             df_new.loc[df_new['_key_pair'].isin(bo_qua_keys), 'WCS Số Kỳ Cụ Thể'] = ''
 
     new_pairs_set = set(df_new['_key_pair'])
-    df_old_keep = df_old[~df_old['_key_pair'].isin(new_pairs_set)].copy()
+    huy_pairs_set = set()
+    if 'Đóng dòng' in df_new.columns:
+        huy_pairs_set = set(
+            df_new[df_new['Đóng dòng'].astype(str).str.lower().str.contains(r'hủy|huỷ|cancel', regex=True, na=False)]['_key_pair']
+        )
+    df_old_keep = df_old[~df_old['_key_pair'].isin(new_pairs_set | huy_pairs_set)].copy()
 
     all_cols = list(dict.fromkeys(list(df_new.columns) + list(df_old_keep.columns)))
     all_cols = [c for c in all_cols if c not in ['_key', '_key_pair', '_dx_norm']]
@@ -1083,8 +1101,21 @@ if up_bh_ct and up_bh_dx:
             df_b_ct['Trạng thái DMS'] = 'Đã đóng'
 
         col_b_pb = next((c for c in df_b_ct.columns if 'classification' in c.lower() or 'p/bill' in c.lower()), 'P/bill classification')
-        df_b_w = df_b_ct[(df_b_ct[col_b_pb].astype(str).str.strip().str.upper() == 'W') & (~df_b_ct['is_PDI'])].copy()
-        df_b_w = df_b_w[df_b_w[col_b_ct_lsc].apply(kiem_tra_sau_29082026_bh)].copy()
+        col_b_dong_dong = next(
+            (c for c in df_b_ct.columns if any(k in c.lower() for k in ['đóng dòng', 'trang thai dong', 'trạng thái dòng', 'line status'])),
+            None
+        )
+        mask_w = df_b_ct[col_b_pb].astype(str).str.strip().str.upper() == 'W'
+        mask_not_pdi = ~df_b_ct['is_PDI']
+        mask_after_date = df_b_ct[col_b_ct_lsc].apply(kiem_tra_sau_29082026_bh)
+        if col_b_dong_dong and col_b_dong_dong in df_b_ct.columns:
+            dd_s = df_b_ct[col_b_dong_dong].astype(str).str.strip().str.lower()
+            mask_not_huy = ~dd_s.str.contains(r'hủy|huỷ|cancel|đã hủy|đã huỷ', regex=True, na=False)
+        else:
+            mask_not_huy = pd.Series(True, index=df_b_ct.index)
+        df_b_w = df_b_ct[mask_w & mask_not_pdi & mask_after_date & mask_not_huy].copy()
+        if col_b_dong_dong and col_b_dong_dong in df_b_w.columns and col_b_dong_dong != 'Đóng dòng':
+            df_b_w['Đóng dòng'] = df_b_w[col_b_dong_dong]
 
         col_b_ct_mavt = next((c for c in df_b_w.columns if 'mã sản phẩm' in c.lower() or 'mã vật tư' in c.lower()), 'Mã sản phẩm')
         col_b_dx_mavt = next((c for c in df_b_dx.columns if 'mã vật tư' in c.lower() or 'mã sản phẩm' in c.lower()), 'Mã vật tư')
@@ -1223,7 +1254,7 @@ if up_bh_ct and up_bh_dx:
                         col_b_ct_loai, col_b_ct_mavt, col_b_mota, 'SL_DMS', 'SL_WCS',
                         'Tiền xưởng (DMS)', 'Tien_DXBH', 'Tien_WCS',
                         'Ngày_Duyệt_Format', 'WCS Số Kỳ Cụ Thể', 'WCS_Muc_History', 'Kỳ_Tính_Toán_DXBH', 'Nhãn Trạng Thái', col_b_dx_so_dx,
-                        'Số HĐ', 'Ngày HĐ'
+                        'Số HĐ', 'Ngày HĐ', 'Đóng dòng'
                     ]
                     cols_valid_sync = [c for c in cols_bh_sync if c in df_b_merged.columns]
                     df_sau_gop = luu_gsheet_bao_hanh_an_toan(
@@ -1284,6 +1315,9 @@ if df_bh_active is not None and not df_bh_active.empty:
     col_b_dx_tt = next((c for c in df_bh_active.columns if c.lower().strip() == 'trạng thái'), 'Trạng thái')
 
     df_bh_m = chuan_hoa_cot_text(df_bh_active.copy())
+    if 'Đóng dòng' in df_bh_m.columns:
+        mask_dd_huy = df_bh_m['Đóng dòng'].astype(str).str.lower().str.contains(r'hủy|huỷ|cancel', regex=True, na=False)
+        df_bh_m = df_bh_m[~mask_dd_huy].copy()
     df_bh_m['lsc_norm'] = df_bh_m[col_b_ct_lsc].apply(norm_lsc_key)
     df_bh_m['mavt_norm'] = df_bh_m[col_b_ct_mavt].apply(norm_lsc_key)
 
